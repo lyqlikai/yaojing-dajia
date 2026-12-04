@@ -61,6 +61,24 @@ Future<void> _openChat(WidgetTester tester, YaojingServerApi api) async {
   await tester.pumpAndSettle();
 }
 
+const _groupConversation = {
+  'id': 'group-1',
+  'title': 'Test group',
+  'type': 'group',
+  'members': [
+    {'id': 'fairy', 'name': 'Fairy'},
+    {'id': 'elf', 'name': 'Elf'},
+  ],
+};
+
+Future<void> _openGroupChat(WidgetTester tester, YaojingServerApi api) async {
+  _storedSession();
+  await tester.pumpWidget(YaojingDajiaApp(api: api));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Test group'));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _send(WidgetTester tester, [String text = 'Hello']) async {
   await tester.enterText(find.byType(TextField), text);
   await tester.tap(find.byIcon(Icons.send));
@@ -80,6 +98,146 @@ class _StreamingApi extends YaojingServerApi {
   }) => events;
 }
 
+class _MemoryServer {
+  bool memoryEnabled = true;
+  bool failLoad = false;
+  bool failWrite = false;
+  Completer<http.Response>? nextMemoryRead;
+  Completer<http.Response>? nextWrite;
+  final writes = <Map<String, dynamic>>[];
+  final memories = <Map<String, dynamic>>[
+    {
+      'id': 'memory-1',
+      'content': 'Likes tea',
+      'scope': 'private',
+      'conversationId': null,
+      'sourceMessageId': 'message-1',
+      'pinned': true,
+    },
+    {
+      'id': 'memory-2',
+      'content': 'Shared fact',
+      'scope': 'shared',
+      'conversationId': null,
+      'pinned': false,
+    },
+    {
+      'id': 'memory-3',
+      'content': 'Group fact',
+      'scope': 'group',
+      'conversationId': 'group-1',
+      'pinned': false,
+    },
+  ];
+  late final api = YaojingServerApi(client: MockClient(_handle));
+
+  Future<http.Response> _handle(http.Request request) async {
+    final path = request.url.path;
+    if (request.method != 'GET') {
+      writes.add({
+        'method': request.method,
+        'path': path,
+        'body': request.body.isEmpty ? null : jsonDecode(request.body),
+      });
+      final pending = nextWrite;
+      if (pending != null) {
+        nextWrite = null;
+        return pending.future;
+      }
+      if (failWrite) return _json({'message': 'Write unavailable'}, 503);
+    }
+    if (path == '/api/v1/characters') {
+      return _json({
+        'items': [
+          {
+            'id': 'fairy',
+            'name': 'Fairy',
+            'memoryEnabled': memoryEnabled,
+            'systemPrompt': 'Character prompt',
+          },
+        ],
+      });
+    }
+    if (path == '/api/v1/characters/fairy' && request.method == 'PUT') {
+      memoryEnabled =
+          (jsonDecode(request.body) as Map)['memoryEnabled'] as bool;
+      return _json({
+        'id': 'fairy',
+        'name': 'Fairy',
+        'memoryEnabled': memoryEnabled,
+      });
+    }
+    if (path == '/api/v1/conversations') {
+      return _json({
+        'items': [
+          _conversation,
+          {
+            'id': 'group-1',
+            'title': 'Our group',
+            'type': 'group',
+            'members': [
+              {'id': 'fairy', 'name': 'Fairy'},
+              {'id': 'elf', 'name': 'Elf'},
+            ],
+          },
+          {
+            'id': 'other-group',
+            'title': 'Not a member',
+            'type': 'group',
+            'members': [
+              {'id': 'elf', 'name': 'Elf'},
+            ],
+          },
+        ],
+      });
+    }
+    if (path.startsWith('/api/v1/characters/fairy/memories/')) {
+      final index = memories.indexWhere(
+        (memory) => memory['id'] == path.split('/').last,
+      );
+      if (request.method == 'PUT') {
+        memories[index] = {
+          ...memories[index],
+          ...jsonDecode(request.body) as Map<String, dynamic>,
+        };
+        return _json(memories[index]);
+      }
+      if (request.method == 'DELETE') {
+        memories.removeAt(index);
+        return _json({'ok': true});
+      }
+    }
+    if (path == '/api/v1/characters/fairy/memories') {
+      if (request.method == 'POST') {
+        final memory = {
+          'id': 'created-${memories.length}',
+          ...jsonDecode(request.body) as Map<String, dynamic>,
+        };
+        memories.add(memory);
+        return _json(memory, 201);
+      }
+      final pending = nextMemoryRead;
+      if (pending != null) {
+        nextMemoryRead = null;
+        return pending.future;
+      }
+      if (failLoad) return _json({'message': 'Memories unavailable'}, 503);
+      return _json({'items': memories});
+    }
+    return _json(_payload(request));
+  }
+}
+
+Future<void> _openMemories(WidgetTester tester, _MemoryServer server) async {
+  _storedSession();
+  await tester.pumpWidget(YaojingDajiaApp(api: server.api));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('数字人').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Fairy'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
@@ -93,6 +251,617 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(storage, null);
+  });
+
+  testWidgets(
+    'character opens scoped memories without changing bottom navigation',
+    (tester) async {
+      final server = _MemoryServer();
+      await _openMemories(tester, server);
+
+      expect(find.text('Fairy · 记忆'), findsOneWidget);
+      expect(find.text('Likes tea'), findsOneWidget);
+      expect(find.text('Shared fact'), findsOneWidget);
+      expect(find.text('Group fact'), findsOneWidget);
+      expect(find.text('私聊 · 全部私聊'), findsOneWidget);
+      expect(find.text('共享 · 所有对话'), findsOneWidget);
+      expect(find.text('群聊 · Our group'), findsOneWidget);
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isTrue,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).destinations,
+        hasLength(4),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final fails in [false, true]) {
+    testWidgets(
+      'memoryEnabled changes only after accepted write (failure: $fails)',
+      (tester) async {
+        final server = _MemoryServer()..failWrite = fails;
+        await _openMemories(tester, server);
+        await tester.tap(find.byType(SwitchListTile));
+        await tester.pumpAndSettle();
+
+        expect(server.writes, [
+          {
+            'method': 'PUT',
+            'path': '/api/v1/characters/fairy',
+            'body': {'memoryEnabled': false},
+          },
+        ]);
+        expect(
+          tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+          fails,
+        );
+        expect(find.text('Likes tea'), findsOneWidget);
+        if (fails) {
+          expect(find.text('Write unavailable'), findsOneWidget);
+        } else {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Fairy'));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+            isFalse,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'memory create validates content and preserves draft after failed save',
+    (tester) async {
+      final server = _MemoryServer();
+      await _openMemories(tester, server);
+      await tester.tap(find.byTooltip('新增记忆'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入 1–8000 字的记忆。'), findsOneWidget);
+      expect(server.writes, isEmpty);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '记忆内容'),
+        '  Remember tea  ',
+      );
+      await tester.tap(find.widgetWithText(SwitchListTile, '置顶'));
+      server.failWrite = true;
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('Write unavailable'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField))
+            .controller!
+            .text,
+        '  Remember tea  ',
+      );
+      server.failWrite = false;
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+
+      expect(server.writes.last, {
+        'method': 'POST',
+        'path': '/api/v1/characters/fairy/memories',
+        'body': {
+          'content': 'Remember tea',
+          'scope': 'private',
+          'conversationId': null,
+          'pinned': true,
+        },
+      });
+      expect(find.text('Remember tea'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final scope in ['private', 'group', 'shared']) {
+    testWidgets(
+      'memory scope $scope enforces matching member conversation bindings',
+      (tester) async {
+        final server = _MemoryServer();
+        await _openMemories(tester, server);
+        await tester.tap(find.byTooltip('新增记忆'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, '记忆内容'),
+          'Scoped fact',
+        );
+        Future<void> selectScope(String label) async {
+          await tester.tap(find.byKey(const ValueKey('memory-scope')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+          await tester.pumpAndSettle();
+        }
+
+        await selectScope(scope == 'private' ? '私聊' : '群聊');
+        if (scope != 'private') {
+          await tester.tap(find.text('保存'));
+          await tester.pumpAndSettle();
+          expect(find.text('请选择所属群聊。'), findsOneWidget);
+          expect(server.writes, isEmpty);
+        }
+        await tester.tap(
+          find
+                  .byKey(const ValueKey('memory-conversation-group'))
+                  .evaluate()
+                  .isNotEmpty
+              ? find.byKey(const ValueKey('memory-conversation-group'))
+              : find.byKey(const ValueKey('memory-conversation-private')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Not a member'), findsNothing);
+        expect(
+          find.text(scope == 'private' ? 'Our group' : 'Test conversation'),
+          findsNothing,
+        );
+        await tester.tap(
+          find
+              .text(scope == 'private' ? 'Test conversation' : 'Our group')
+              .last,
+        );
+        await tester.pumpAndSettle();
+        if (scope == 'shared') {
+          await selectScope('共享');
+          expect(
+            find.byKey(const ValueKey('memory-conversation-shared')),
+            findsNothing,
+          );
+          expect(find.text('共享记忆会用于该数字人的所有对话。'), findsOneWidget);
+        }
+        await tester.tap(find.text('保存'));
+        await tester.pumpAndSettle();
+        expect(server.writes.single['body'], {
+          'content': 'Scoped fact',
+          'scope': scope,
+          'conversationId': scope == 'shared'
+              ? null
+              : scope == 'private'
+              ? 'chat-1'
+              : 'group-1',
+          'pinned': false,
+        });
+        expect(find.text('Scoped fact'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final changeScope in [false, true]) {
+    testWidgets(
+      'memory update preserves provenance unless scope changes ($changeScope)',
+      (tester) async {
+        final server = _MemoryServer();
+        await _openMemories(tester, server);
+        await tester.tap(find.text('Likes tea'));
+        await tester.pumpAndSettle();
+        expect(find.text('编辑记忆'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextFormField>(find.byType(TextFormField))
+              .controller!
+              .text,
+          'Likes tea',
+        );
+        expect(
+          tester
+              .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '置顶'))
+              .value,
+          isTrue,
+        );
+        await tester.enterText(find.byType(TextFormField), 'Updated fact');
+        if (changeScope) {
+          await tester.tap(find.byKey(const ValueKey('memory-scope')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('共享').last);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('保存'));
+        await tester.pumpAndSettle();
+        expect(server.writes.single, {
+          'method': 'PUT',
+          'path': '/api/v1/characters/fairy/memories/memory-1',
+          'body': {
+            'content': 'Updated fact',
+            'scope': changeScope ? 'shared' : 'private',
+            'conversationId': null,
+            'pinned': true,
+            if (changeScope) 'sourceMessageId': null,
+          },
+        });
+        expect(find.text('Updated fact'), findsOneWidget);
+        expect(find.text('Likes tea'), findsNothing);
+        expect(
+          server.memories.first['sourceMessageId'],
+          changeScope ? isNull : 'message-1',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('memory pin writes only pin state and retains state on failure', (
+    tester,
+  ) async {
+    final server = _MemoryServer()..failWrite = true;
+    await _openMemories(tester, server);
+    final tile = find.ancestor(
+      of: find.text('Likes tea'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: tile, matching: find.byTooltip('取消置顶')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Write unavailable'), findsOneWidget);
+    expect(
+      find.descendant(of: tile, matching: find.byTooltip('取消置顶')),
+      findsOneWidget,
+    );
+    server.failWrite = false;
+    await tester.tap(
+      find.descendant(of: tile, matching: find.byTooltip('取消置顶')),
+    );
+    await tester.pumpAndSettle();
+    expect(server.writes.last, {
+      'method': 'PUT',
+      'path': '/api/v1/characters/fairy/memories/memory-1',
+      'body': {'pinned': false},
+    });
+    expect(
+      find.descendant(of: tile, matching: find.byTooltip('置顶')),
+      findsOneWidget,
+    );
+    await tester.tap(find.descendant(of: tile, matching: find.byTooltip('置顶')));
+    await tester.pumpAndSettle();
+    expect(server.writes.last['body'], {'pinned': true});
+    expect(
+      find.descendant(of: tile, matching: find.byTooltip('取消置顶')),
+      findsOneWidget,
+    );
+    expect(server.memories.first['sourceMessageId'], 'message-1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'memory deletion requires confirmation and retains item on failure',
+    (tester) async {
+      final server = _MemoryServer();
+      await _openMemories(tester, server);
+      final tile = find.ancestor(
+        of: find.text('Shared fact'),
+        matching: find.byType(ListTile),
+      );
+      Future<void> requestDelete() async {
+        await tester.tap(
+          find.descendant(of: tile, matching: find.byTooltip('删除记忆')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('删除这条记忆？'), findsOneWidget);
+      }
+
+      await requestDelete();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(server.writes, isEmpty);
+      server.failWrite = true;
+      await requestDelete();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('Write unavailable'), findsOneWidget);
+      expect(find.text('Shared fact'), findsOneWidget);
+      server.failWrite = false;
+      await requestDelete();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(server.writes.last, {
+        'method': 'DELETE',
+        'path': '/api/v1/characters/fairy/memories/memory-2',
+        'body': null,
+      });
+      expect(find.text('Shared fact'), findsNothing);
+      expect(find.text('Likes tea'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('stale memory refresh cannot undo a completed pin write', (
+    tester,
+  ) async {
+    final server = _MemoryServer();
+    await _openMemories(tester, server);
+    final stale = Completer<http.Response>();
+    server.nextMemoryRead = stale;
+    final oldMemories = jsonDecode(jsonEncode(server.memories));
+    await tester.tap(find.byTooltip('刷新记忆'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('取消置顶'));
+    await tester.pumpAndSettle();
+    stale.complete(_json({'items': oldMemories}));
+    await tester.pumpAndSettle();
+    final tile = find.ancestor(
+      of: find.text('Likes tea'),
+      matching: find.byType(ListTile),
+    );
+    expect(
+      find.descendant(of: tile, matching: find.byTooltip('置顶')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'memory switch stays disabled until initial memory load completes',
+    (tester) async {
+      final pending = Completer<http.Response>();
+      final server = _MemoryServer()..nextMemoryRead = pending;
+      _storedSession();
+      await tester.pumpWidget(YaojingDajiaApp(api: server.api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fairy'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+        isNull,
+      );
+      expect(server.writes, isEmpty);
+      pending.complete(_json({'items': server.memories}));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+        isNotNull,
+      );
+      expect(find.text('Likes tea'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed memory load is not shown as an empty collection and can retry',
+    (tester) async {
+      final server = _MemoryServer()..failLoad = true;
+      await _openMemories(tester, server);
+      expect(find.text('Memories unavailable'), findsOneWidget);
+      expect(find.text('暂无记忆。'), findsNothing);
+      server.failLoad = false;
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(find.text('Likes tea'), findsOneWidget);
+      expect(find.text('Memories unavailable'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'character memory page preserves access to the character prompt',
+    (tester) async {
+      await _openMemories(tester, _MemoryServer());
+      await tester.tap(find.text('人设提示词'));
+      await tester.pumpAndSettle();
+      expect(find.text('Character prompt'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'late memory save during dialog dismissal never pops the character page',
+    (tester) async {
+      final server = _MemoryServer();
+      await _openMemories(tester, server);
+      await tester.tap(find.byTooltip('新增记忆'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Delayed save');
+      final pending = Completer<http.Response>();
+      server.nextWrite = pending;
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 20));
+      pending.complete(_json({'id': 'saved'}));
+      await tester.pumpAndSettle();
+      expect(find.text('Fairy · 记忆'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'multi-character group creation lists the group and sends as selected speaker',
+    (tester) async {
+      _storedSession();
+      final members = [
+        {'id': 'fairy', 'name': 'Fairy'},
+        {'id': 'elf', 'name': 'Elf'},
+      ];
+      Map<String, dynamic>? created;
+      Map<String, dynamic>? createBody;
+      Map<String, dynamic>? jobBody;
+      var history = <Map<String, dynamic>>[];
+      final api = YaojingServerApi(
+        client: MockClient.streaming((request, _) async {
+          final path = request.url.path;
+          if (path == '/api/v1/characters') {
+            return _streamJson({'items': members});
+          }
+          if (path == '/api/v1/conversations') {
+            if (request.method == 'POST') {
+              createBody =
+                  jsonDecode((request as http.Request).body)
+                      as Map<String, dynamic>;
+              created = {
+                'id': 'group-1',
+                'type': 'group',
+                'title': 'Our new group',
+                'members': members,
+              };
+              return _streamJson(created!);
+            }
+            return _streamJson({
+              'items': [if (created != null) created!],
+            });
+          }
+          if (path == '/api/v1/conversations/group-1/jobs' &&
+              request.method == 'POST') {
+            jobBody =
+                jsonDecode((request as http.Request).body)
+                    as Map<String, dynamic>;
+            history = [
+              {'role': 'user', 'content': 'Hello group'},
+              {
+                'role': 'assistant',
+                'content': 'Elf reply',
+                'characterName': 'Elf',
+              },
+            ];
+            return _streamJson({'jobId': 'group-job', 'status': 'queued'}, 202);
+          }
+          if (path == '/api/v1/jobs/group-job/events') {
+            return _streamJson({
+              'items': [
+                {'cursor': 1, 'type': 'member.running', 'characterId': 'elf'},
+                {
+                  'cursor': 2,
+                  'type': 'delta',
+                  'characterId': 'elf',
+                  'text': 'Elf reply',
+                },
+                {'cursor': 3, 'type': 'job.succeeded'},
+              ],
+              'nextCursor': 3,
+              'status': 'succeeded',
+            });
+          }
+          if (path == '/api/v1/conversations/group-1/messages') {
+            return _streamJson({'items': history});
+          }
+          return _streamJson(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Fairy'));
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Elf'));
+      await tester.pumpAndSettle();
+      expect(find.text('创建群聊（2）'), findsOneWidget);
+      await tester.tap(find.text('创建群聊（2）'));
+      await tester.pumpAndSettle();
+      expect(createBody, {
+        'type': 'group',
+        'characterIds': ['fairy', 'elf'],
+      });
+      expect(find.text('Our new group'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('group-speaker')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Elf').last);
+      await tester.pumpAndSettle();
+      await _send(tester, 'Hello group');
+      await tester.pumpAndSettle();
+      expect(jobBody, {
+        'content': 'Hello group',
+        'mode': 'manual',
+        'speakerIds': ['elf'],
+      });
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is SelectableText && widget.data == 'Elf reply',
+        ),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Our new group'), findsOneWidget);
+      expect(find.text('Fairy、Elf'), findsOneWidget);
+      expect(find.byIcon(Icons.groups), findsOneWidget);
+      await tester.tap(find.text('Our new group'));
+      await tester.pumpAndSettle();
+      expect(find.text('本轮发言角色'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('natural group mode runs a durable job and reloads its reply', (
+    tester,
+  ) async {
+    Map<String, dynamic>? jobBody;
+    String? idempotencyKey;
+    var historyReads = 0;
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/v1/conversations') {
+          return _json({
+            'items': [_groupConversation],
+          });
+        }
+        if (path == '/api/v1/conversations/group-1/messages') {
+          historyReads++;
+          return _json({
+            'items': historyReads == 1
+                ? <Map<String, dynamic>>[]
+                : [
+                    {'role': 'user', 'content': 'Say hello'},
+                    {
+                      'role': 'assistant',
+                      'content': 'Natural reply',
+                      'characterId': 'fairy',
+                      'characterName': 'Fairy',
+                    },
+                  ],
+          });
+        }
+        if (path == '/api/v1/conversations/group-1/jobs') {
+          jobBody = jsonDecode(request.body) as Map<String, dynamic>;
+          idempotencyKey = request.headers['idempotency-key'];
+          return _json({'jobId': 'job-1', 'status': 'queued'}, 202);
+        }
+        if (path == '/api/v1/jobs/job-1/events') {
+          return _json({
+            'items': [
+              {'cursor': 1, 'type': 'member.running', 'characterId': 'fairy'},
+              {
+                'cursor': 2,
+                'type': 'delta',
+                'characterId': 'fairy',
+                'text': 'Natural reply',
+              },
+              {'cursor': 3, 'type': 'job.succeeded'},
+            ],
+            'nextCursor': 3,
+            'status': 'succeeded',
+          });
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await _openGroupChat(tester, api);
+
+    await tester.tap(find.byKey(const ValueKey('group-mode')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动接龙（自然选择）'));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Say hello');
+    await tester.pumpAndSettle();
+
+    expect(jobBody, {'content': 'Say hello', 'mode': 'natural'});
+    expect(idempotencyKey, isNotEmpty);
+    expect(historyReads, 2);
+    expect(find.text('Natural reply'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('storage restore failure leaves loading and allows onboarding', (
@@ -247,6 +1016,93 @@ void main() {
       expect(historyLoads, 1);
     },
   );
+
+  testWidgets(
+    'chat image generation submits an idempotent task and previews private result',
+    (tester) async {
+      String? idempotencyKey;
+      Map<String, dynamic>? imageInput;
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/media-tasks/images')) {
+            idempotencyKey = request.headers['idempotency-key'];
+            imageInput = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json({
+              'id': 'image-task',
+              'status': 'succeeded',
+              'mediaUrl': '/api/v1/media/asset-1',
+            }, 202);
+          }
+          if (request.url.path.endsWith('/media/asset-1')) {
+            return http.Response.bytes(
+              [137, 80, 78, 71],
+              200,
+              headers: {'content-type': 'image/png'},
+            );
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await _openChat(tester, api);
+      await tester.tap(find.byTooltip('生成图片'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'a small fox');
+      await tester.tap(find.text('生成'));
+      await tester.pumpAndSettle();
+
+      expect(idempotencyKey, isNotEmpty);
+      expect(imageInput, {'prompt': 'a small fox', 'characterId': 'fairy'});
+      expect(find.byType(Image), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('assistant replies can be read with the configured voice', (
+    tester,
+  ) async {
+    Map<String, dynamic>? ttsInput;
+    String? idempotencyKey;
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/media-tasks/tts')) {
+          ttsInput = jsonDecode(request.body) as Map<String, dynamic>;
+          idempotencyKey = request.headers['idempotency-key'];
+          return _json({
+            'id': 'tts-task',
+            'status': 'succeeded',
+            'mediaUrl': '/api/v1/media/audio-1',
+          }, 202);
+        }
+        if (request.url.path.endsWith('/media/audio-1')) {
+          return http.Response.bytes(
+            [82, 73, 70, 70],
+            200,
+            headers: {'content-type': 'audio/wav'},
+          );
+        }
+        if (request.url.path.endsWith('/messages')) {
+          return _json({
+            'items': [
+              {
+                'id': 'reply-1',
+                'role': 'assistant',
+                'content': 'Hello there',
+                'characterId': 'fairy',
+              },
+            ],
+          });
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await _openChat(tester, api);
+    await tester.tap(find.byTooltip('朗读'));
+    await tester.pumpAndSettle();
+
+    expect(idempotencyKey, isNotEmpty);
+    expect(ttsInput, {'text': 'Hello there', 'characterId': 'fairy'});
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'rejected send reconciles history, restores draft, and keeps error',
@@ -434,6 +1290,69 @@ void main() {
       ),
       findsNothing,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('media provider credentials can be configured from settings', (
+    tester,
+  ) async {
+    _storedSession();
+    Map<String, dynamic>? savedConfig;
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        if (request.url.path.contains('/media-configs')) {
+          if (request.method == 'PUT') {
+            savedConfig = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json({'provider': 'latent', 'hasApiKey': true});
+          }
+          return _json({
+            'items': [
+              {
+                'provider': 'latent',
+                'baseUrl': 'https://latent.moe',
+                'hasApiKey': false,
+              },
+              {
+                'provider': 'mimo',
+                'baseUrl': 'https://api.xiaomimimo.com/v1',
+                'model': 'mimo-v2.5-tts',
+                'voice': 'mimo_default',
+                'format': 'wav',
+                'description': '',
+                'hasApiKey': false,
+              },
+            ],
+          });
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await tester.pumpWidget(YaojingDajiaApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('媒体服务配置'));
+    await tester.pumpAndSettle();
+    expect(find.text('媒体服务配置'), findsOneWidget);
+    await tester.tap(find.text('图片生成 · Latent'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Base URL'),
+      'https://latent.moe',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'API Key'),
+      'test-latent-key',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(savedConfig, {
+      'baseUrl': 'https://latent.moe',
+      'apiKey': 'test-latent-key',
+    });
+    expect(find.text('test-latent-key'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

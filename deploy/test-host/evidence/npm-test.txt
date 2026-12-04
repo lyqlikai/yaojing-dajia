@@ -1,0 +1,28 @@
+> yaojing-dajia-server@0.1.0 test
+> node --test test/*.test.mjs
+
+✔ first-run setup is token protected and can happen only once (285.006392ms)
+✔ saved LLM API profiles are reusable and never return their API key (146.042753ms)
+✔ characters select a centrally configured LLM profile and prevent deleting an in-use profile (131.040752ms)
+✔ protected APIs reject requests without an application session (43.644543ms)
+✔ private chat uses the selected profile and streams/stores a response with provider usage (604.054613ms)
+✔ group conversations require existing member characters and reject private speaker injection (188.631119ms)
+✔ summarizes old conversation context before sending an over-budget request (248.320641ms)
+✔ media configuration requires auth, encrypts credentials and never returns them (1831.078142ms)
+✔ authenticated character memory CRUD retains soft-deleted rows without exposing them (1454.563476ms)
+✔ memory scope and source validation enforce character conversation membership on writes and contextual lists (351.651066ms)
+✔ actual outgoing chat requests isolate private, matching group, shared and character memories (234.538219ms)
+✔ outgoing memory context is capped, prioritizes pinned entries and respects memoryEnabled (306.750182ms)
+✔ encrypts secrets with a fresh nonce and decrypts them only with the right master key (5.56685ms)
+✔ rejects non-HTTPS remote LLM endpoints (0.574529ms)
+✔ normalizes profile URLs and never exposes API keys in public profile objects (1.472503ms)
+✔ rejects empty profile names and API keys (0.313685ms)
+✔ global statistics work when no filters are supplied (242.339625ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3731.474962

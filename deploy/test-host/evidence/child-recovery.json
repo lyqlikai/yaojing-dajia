@@ -1,0 +1,6 @@
+{
+  "snapshot": "8927e5e655ee254d",
+  "output": "{\n  \"checked_at_utc\": \"2026-12-04T13:26:16.314Z\",\n  \"results\": [\n    {\n      \"name\": \"tunnel\",\n      \"old_pid\": 993,\n      \"new_pid\": 1047,\n      \"supervisor_unchanged\": true,\n      \"recovered_ms\": 2535,\n      \"readiness_200\": true\n    },\n    {\n      \"name\": \"app\",\n      \"old_pid\": 992,\n      \"new_pid\": 1055,\n      \"supervisor_unchanged\": true,\n      \"recovered_ms\": 2514,\n      \"readiness_200\": true\n    }\n  ]\n}",
+  "exit_code": 0,
+  "error": null
+}

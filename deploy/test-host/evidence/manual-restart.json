@@ -1,0 +1,14 @@
+{
+  "snapshot": "8927e5e655ee254d",
+  "before_supervisor": 985,
+  "after_supervisor": 1097,
+  "database_inode_unchanged": true,
+  "secret_files_unchanged": true,
+  "owner_user_count": 0,
+  "scope": "manual full project stop/start only; platform/container restart NOT tested",
+  "command_result": {
+    "output": "Stopped project supervisor and children\nStarted project supervisor 1097",
+    "exit_code": 0,
+    "error": null
+  }
+}

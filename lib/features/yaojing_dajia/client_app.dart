@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
 
 import 'server_api.dart';
 
@@ -443,7 +446,9 @@ class _ConversationsPageState extends State<_ConversationsPage> {
                     onPressed: selected.isEmpty
                         ? null
                         : () => Navigator.pop(sheetContext, selected.toList()),
-                    child: const Text('开始聊天'),
+                    child: Text(
+                      selected.length > 1 ? '创建群聊（${selected.length}）' : '开始聊天',
+                    ),
                   ),
                 ],
               ),
@@ -747,29 +752,439 @@ class _CharactersPageState extends State<_CharactersPage> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: Text(character['name']?.toString() ?? ''),
-                        content: Text(
-                          character['systemPrompt']?.toString().isNotEmpty ==
-                                  true
-                              ? character['systemPrompt'].toString()
-                              : '尚未填写人设提示词。',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('关闭'),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => _MemoriesPage(
+                            api: widget.api,
+                            character: character,
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                      if (mounted) await _load();
+                    },
                   ),
                 );
               },
             ),
           ),
+  );
+}
+
+const _memoryScopes = {'private': '私聊', 'group': '群聊', 'shared': '共享'};
+
+class _MemoriesPage extends StatefulWidget {
+  const _MemoriesPage({required this.api, required this.character});
+  final YaojingServerApi api;
+  final Map<String, dynamic> character;
+
+  @override
+  State<_MemoriesPage> createState() => _MemoriesPageState();
+}
+
+class _MemoriesPageState extends State<_MemoriesPage> {
+  int _loadRevision = 0;
+  late bool _memoryEnabled = widget.character['memoryEnabled'] != false;
+  bool _busy = false;
+  List<Map<String, dynamic>> _memories = [];
+  List<Map<String, dynamic>> _conversations = [];
+  bool _loading = true;
+  String? _error;
+  String get _path =>
+      '/characters/${Uri.encodeComponent(widget.character['id'].toString())}/memories';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final revision = ++_loadRevision;
+    try {
+      final values = await Future.wait([
+        widget.api.get(_path),
+        widget.api.get('/conversations'),
+      ]);
+      if (!mounted || revision != _loadRevision) return;
+      setState(() {
+        _memories = _items(values[0]['items']);
+        _conversations = _items(values[1]['items'])
+            .where(
+              (conversation) => _items(
+                conversation['members'],
+              ).any((member) => member['id'] == widget.character['id']),
+            )
+            .toList();
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted && revision == _loadRevision) {
+        setState(() => _error = error.toString());
+      }
+    } finally {
+      if (mounted && revision == _loadRevision) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  String _scopeLabel(Map<String, dynamic> memory) {
+    final scope = memory['scope'];
+    final id = memory['conversationId'];
+    final title = id == null
+        ? (scope == 'shared' ? '所有对话' : '全部私聊')
+        : _conversations.firstWhere(
+            (conversation) => conversation['id'] == id,
+            orElse: () => {'title': id},
+          )['title'];
+    return '${_memoryScopes[scope] ?? scope} · $title';
+  }
+
+  Future<void> _mutate(Future<void> Function() action) async {
+    if (_busy) return;
+    _loadRevision++;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setEnabled(bool value) => _mutate(() async {
+    final result = await widget.api.put(
+      '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+      {'memoryEnabled': value},
+    );
+    if (mounted) {
+      setState(() => _memoryEnabled = result['memoryEnabled'] == true);
+    }
+  });
+
+  Future<void> _edit([Map<String, dynamic>? memory]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _MemoryEditor(
+        api: widget.api,
+        path: _path,
+        conversations: _conversations,
+        memory: memory,
+      ),
+    );
+    if (mounted && saved == true) await _load();
+  }
+
+  Future<void> _pin(Map<String, dynamic> memory) => _mutate(() async {
+    await widget.api.put(
+      '$_path/${Uri.encodeComponent(memory['id'].toString())}',
+      {'pinned': memory['pinned'] != true},
+    );
+    if (mounted) await _load();
+  });
+
+  Future<void> _delete(Map<String, dynamic> memory) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除这条记忆？'),
+        content: Text(memory['content']?.toString() ?? ''),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _mutate(() async {
+      await widget.api.delete(
+        '$_path/${Uri.encodeComponent(memory['id'].toString())}',
+      );
+      if (mounted) await _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text('${widget.character['name']} · 记忆'),
+      actions: [
+        IconButton(
+          tooltip: '新增记忆',
+          onPressed: _loading || _busy ? null : _edit,
+          icon: const Icon(Icons.add),
+        ),
+        IconButton(
+          tooltip: '刷新记忆',
+          onPressed: _load,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: Column(
+      children: [
+        SwitchListTile(
+          title: const Text('启用记忆'),
+          subtitle: const Text('关闭后不向模型提供记忆；已有记忆仍保留。'),
+          value: _memoryEnabled,
+          onChanged: _loading || _busy ? null : _setEnabled,
+        ),
+        ListTile(
+          dense: true,
+          title: const Text('人设提示词'),
+          leading: const Icon(Icons.person_outline),
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('人设提示词'),
+              content: SingleChildScrollView(
+                child: Text(
+                  widget.character['systemPrompt']?.toString().isNotEmpty ==
+                          true
+                      ? widget.character['systemPrompt'].toString()
+                      : '尚未填写人设提示词。',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_error != null)
+          MaterialBanner(
+            content: Text(_error!),
+            actions: [TextButton(onPressed: _load, child: const Text('重试'))],
+          ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _memories.isEmpty
+              ? Center(child: Text(_error == null ? '暂无记忆。' : '无法加载记忆，请重试。'))
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView.builder(
+                    itemCount: _memories.length,
+                    itemBuilder: (context, index) {
+                      final memory = _memories[index];
+                      return ListTile(
+                        onTap: _busy ? null : () => _edit(memory),
+                        title: Text(memory['content']?.toString() ?? ''),
+                        subtitle: Text(_scopeLabel(memory)),
+                        leading: IconButton(
+                          tooltip: memory['pinned'] == true ? '取消置顶' : '置顶',
+                          onPressed: _busy ? null : () => _pin(memory),
+                          icon: Icon(
+                            memory['pinned'] == true
+                                ? Icons.push_pin
+                                : Icons.push_pin_outlined,
+                          ),
+                        ),
+                        trailing: IconButton(
+                          tooltip: '删除记忆',
+                          onPressed: _busy ? null : () => _delete(memory),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _MemoryEditor extends StatefulWidget {
+  const _MemoryEditor({
+    required this.api,
+    required this.path,
+    required this.conversations,
+    this.memory,
+  });
+  final YaojingServerApi api;
+  final String path;
+  final List<Map<String, dynamic>> conversations;
+  final Map<String, dynamic>? memory;
+
+  @override
+  State<_MemoryEditor> createState() => _MemoryEditorState();
+}
+
+class _MemoryEditorState extends State<_MemoryEditor> {
+  final _form = GlobalKey<FormState>();
+  late final _content = TextEditingController(
+    text: widget.memory?['content']?.toString() ?? '',
+  );
+  late bool _pinned = widget.memory?['pinned'] == true;
+  bool _saving = false;
+  String? _error;
+  late String _scope = widget.memory?['scope']?.toString() ?? 'private';
+  late String? _conversationId = widget.memory?['conversationId']?.toString();
+
+  @override
+  void dispose() {
+    _content.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final memory = widget.memory;
+      final payload = {
+        'content': _content.text.trim(),
+        'scope': _scope,
+        'conversationId': _conversationId,
+        'pinned': _pinned,
+        if (memory != null &&
+            (memory['scope'] != _scope ||
+                memory['conversationId'] != _conversationId))
+          'sourceMessageId': null,
+      };
+      if (memory == null) {
+        await widget.api.post(widget.path, payload);
+      } else {
+        await widget.api.put(
+          '${widget.path}/${Uri.encodeComponent(memory['id'].toString())}',
+          payload,
+        );
+      }
+      // A popped dialog stays mounted during its reverse animation.
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.memory == null ? '新增记忆' : '编辑记忆'),
+    content: SizedBox(
+      width: 500,
+      child: SingleChildScrollView(
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _content,
+                enabled: !_saving,
+                minLines: 3,
+                maxLines: 8,
+                decoration: const InputDecoration(labelText: '记忆内容'),
+                validator: (value) =>
+                    value == null ||
+                        value.trim().isEmpty ||
+                        value.trim().length > 8000
+                    ? '请输入 1–8000 字的记忆。'
+                    : null,
+              ),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('memory-scope'),
+                initialValue: _scope,
+                decoration: const InputDecoration(labelText: '记忆范围'),
+                items: _memoryScopes.entries
+                    .map(
+                      (entry) => DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() {
+                        _scope = value!;
+                        _conversationId = null;
+                      }),
+              ),
+              if (_scope == 'shared')
+                const Text('共享记忆会用于该数字人的所有对话。')
+              else
+                DropdownButtonFormField<String>(
+                  key: ValueKey('memory-conversation-$_scope'),
+                  initialValue: _conversationId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: _scope == 'group' ? '所属群聊' : '所属私聊',
+                  ),
+                  hint: Text(_scope == 'group' ? '请选择群聊' : '全部私聊'),
+                  items: [
+                    if (_scope == 'private')
+                      const DropdownMenuItem<String>(
+                        value: null,
+                        child: Text('全部私聊'),
+                      ),
+                    ...widget.conversations
+                        .where((conversation) => conversation['type'] == _scope)
+                        .map(
+                          (conversation) => DropdownMenuItem<String>(
+                            value: conversation['id'].toString(),
+                            child: Text(
+                              conversation['title']?.toString() ??
+                                  conversation['id'].toString(),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                  ],
+                  validator: (value) =>
+                      _scope == 'group' && value == null ? '请选择所属群聊。' : null,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _conversationId = value),
+                ),
+              SwitchListTile(
+                title: const Text('置顶'),
+                value: _pinned,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _pinned = value),
+              ),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? '保存中…' : '保存'),
+      ),
+    ],
   );
 }
 
@@ -890,6 +1305,18 @@ class _SettingsPageState extends State<_SettingsPage> {
               ),
               const Divider(),
               ListTile(
+                leading: const Icon(Icons.perm_media_outlined),
+                title: const Text('媒体服务配置'),
+                subtitle: const Text('Latent 图片生成 · MiMo 语音合成'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => _MediaConfigsPage(api: widget.api),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
                 title: const Text('LLM API 配置'),
                 subtitle: const Text('密钥只保存在服务器端'),
                 trailing: IconButton(
@@ -970,6 +1397,296 @@ class _SettingsPageState extends State<_SettingsPage> {
               ),
             ],
           ),
+  );
+}
+
+class _MediaConfigsPage extends StatefulWidget {
+  const _MediaConfigsPage({required this.api});
+  final YaojingServerApi api;
+
+  @override
+  State<_MediaConfigsPage> createState() => _MediaConfigsPageState();
+}
+
+class _MediaConfigsPageState extends State<_MediaConfigsPage> {
+  List<Map<String, dynamic>> _configs = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final result = await widget.api.get('/media-configs');
+      if (mounted) {
+        setState(() {
+          _configs = _items(result['items']);
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _edit(String provider) async {
+    final current = _configs.firstWhere(
+      (item) => item['provider'] == provider,
+      orElse: () => {'provider': provider},
+    );
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _MediaConfigDialog(config: current),
+    );
+    if (payload == null) return;
+    try {
+      final saved = await widget.api.put('/media-configs/$provider', payload);
+      if (!mounted) return;
+      setState(() {
+        _configs = [
+          for (final item in _configs)
+            if (item['provider'] != provider) item,
+          saved,
+        ];
+        _error = null;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('媒体服务配置已保存。')));
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('媒体服务配置'),
+      actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
+    ),
+    body: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              if (_error != null)
+                MaterialBanner(
+                  content: Text(_error!),
+                  actions: [
+                    TextButton(onPressed: _load, child: const Text('重试')),
+                  ],
+                ),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.image_outlined),
+                  title: const Text('图片生成 · Latent'),
+                  subtitle: Text(
+                    _configs.firstWhere(
+                              (item) => item['provider'] == 'latent',
+                              orElse: () => const <String, dynamic>{},
+                            )['hasApiKey'] ==
+                            true
+                        ? 'API 密钥已保存在服务器'
+                        : '尚未配置 API 密钥',
+                  ),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => _edit('latent'),
+                ),
+              ),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.record_voice_over_outlined),
+                  title: const Text('语音合成 · MiMo'),
+                  subtitle: Text(
+                    _configs.firstWhere(
+                              (item) => item['provider'] == 'mimo',
+                              orElse: () => const <String, dynamic>{},
+                            )['hasApiKey'] ==
+                            true
+                        ? 'API 密钥已保存在服务器'
+                        : '尚未配置 API 密钥',
+                  ),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => _edit('mimo'),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('密钥仅发送到你的服务器并由服务器加密保存。'),
+              ),
+            ],
+          ),
+  );
+}
+
+class _MediaConfigDialog extends StatefulWidget {
+  const _MediaConfigDialog({required this.config});
+  final Map<String, dynamic> config;
+
+  @override
+  State<_MediaConfigDialog> createState() => _MediaConfigDialogState();
+}
+
+class _MediaConfigDialogState extends State<_MediaConfigDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _baseUrl = TextEditingController(
+    text:
+        widget.config['baseUrl']?.toString() ??
+        (widget.config['provider'] == 'mimo'
+            ? 'https://api.xiaomimimo.com/v1'
+            : 'https://latent.moe'),
+  );
+  final _apiKey = TextEditingController();
+  late final _description = TextEditingController(
+    text: widget.config['description']?.toString() ?? '',
+  );
+  late String _model = widget.config['model']?.toString() ?? 'mimo-v2.5-tts';
+  late String _voice = widget.config['voice']?.toString() ?? 'mimo_default';
+  late String _format = widget.config['format']?.toString() ?? 'wav';
+  String? _error;
+  bool get _latent => widget.config['provider'] == 'latent';
+
+  @override
+  void dispose() {
+    _baseUrl.dispose();
+    _apiKey.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.pop(context, {
+      'baseUrl': _baseUrl.text.trim(),
+      if (_apiKey.text.trim().isNotEmpty) 'apiKey': _apiKey.text.trim(),
+      if (!_latent) ...{
+        'model': _model,
+        if (_model == 'mimo-v2.5-tts') 'voice': _voice,
+        'format': _format,
+        'description': _description.text.trim(),
+      },
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(_latent ? '图片生成 · Latent' : '语音合成 · MiMo'),
+    content: SizedBox(
+      width: 480,
+      child: SingleChildScrollView(
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _baseUrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'Base URL'),
+                validator: (value) =>
+                    value == null || !value.startsWith('https://')
+                    ? '请输入 HTTPS 地址。'
+                    : null,
+              ),
+              TextField(
+                controller: _apiKey,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'API Key',
+                  helperText: widget.config['hasApiKey'] == true
+                      ? '留空以保留当前密钥'
+                      : '请填写服务商密钥',
+                ),
+              ),
+              if (!_latent) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _model,
+                  decoration: const InputDecoration(labelText: '语音模型'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'mimo-v2.5-tts',
+                      child: Text('MiMo TTS'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'mimo-v2.5-tts-voicedesign',
+                      child: Text('MiMo Voice Design'),
+                    ),
+                  ],
+                  onChanged: (value) => setState(() => _model = value!),
+                ),
+                if (_model == 'mimo-v2.5-tts')
+                  DropdownButtonFormField<String>(
+                    initialValue: _voice,
+                    decoration: const InputDecoration(labelText: '预设音色'),
+                    items:
+                        const [
+                              'mimo_default',
+                              '冰糖',
+                              '茉莉',
+                              '苏打',
+                              '白桦',
+                              'Mia',
+                              'Chloe',
+                              'Milo',
+                              'Dean',
+                            ]
+                            .map(
+                              (voice) => DropdownMenuItem(
+                                value: voice,
+                                child: Text(voice),
+                              ),
+                            )
+                            .toList(),
+                    onChanged: (value) => setState(() => _voice = value!),
+                  ),
+                DropdownButtonFormField<String>(
+                  initialValue: _format,
+                  decoration: const InputDecoration(labelText: '音频格式'),
+                  items: const ['wav', 'mp3', 'pcm', 'pcm16']
+                      .map(
+                        (format) => DropdownMenuItem(
+                          value: format,
+                          child: Text(format),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _format = value!),
+                ),
+                TextField(
+                  controller: _description,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: InputDecoration(
+                    labelText: _model == 'mimo-v2.5-tts-voicedesign'
+                        ? '音色描述（必填）'
+                        : '可选语音风格描述',
+                  ),
+                ),
+              ],
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('保存')),
+    ],
   );
 }
 
@@ -1193,11 +1910,14 @@ class _ChatPage extends StatefulWidget {
 class _ChatPageState extends State<_ChatPage> {
   final _composer = TextEditingController();
   final _scroll = ScrollController();
+  final _audioPlayer = AudioPlayer();
   StreamIterator<Map<String, dynamic>>? _messageEvents;
   List<Map<String, dynamic>> _messages = [];
   List<Map<String, dynamic>> _members = [];
   String? _speakerId;
   bool _sending = false;
+  bool _mediaBusy = false;
+  String _groupMode = 'manual';
   String _streaming = '';
   String? _error;
 
@@ -1212,6 +1932,7 @@ class _ChatPageState extends State<_ChatPage> {
   @override
   void dispose() {
     unawaited(_messageEvents?.cancel());
+    unawaited(_audioPlayer.dispose());
     _composer.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1234,6 +1955,190 @@ class _ChatPageState extends State<_ChatPage> {
     }
   }
 
+  Future<Map<String, dynamic>> _waitForMediaTask(
+    Map<String, dynamic> task,
+  ) async {
+    var current = task;
+    for (var attempt = 0; attempt < 120; attempt++) {
+      final status = current['status']?.toString();
+      if (status == 'succeeded') return current;
+      if (const {
+        'failed',
+        'cancelled',
+        'uncertain',
+        'timed_out',
+      }.contains(status)) {
+        throw StateError(current['error']?.toString() ?? '媒体任务失败。');
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) throw StateError('页面已关闭。');
+      current = await widget.api.get('/media-tasks/${current['id']}');
+    }
+    throw StateError('媒体任务等待超时，可稍后重试。');
+  }
+
+  Future<void> _createImage() async {
+    var prompt = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('生成图片'),
+        content: TextField(
+          autofocus: true,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(labelText: '图片描述'),
+          onChanged: (value) => prompt = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('生成'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || prompt.trim().isEmpty || _mediaBusy) {
+      return;
+    }
+    setState(() => _mediaBusy = true);
+    try {
+      final accepted = await widget.api.post(
+        '/media-tasks/images',
+        {'prompt': prompt.trim(), 'characterId': _speakerId},
+        headers: {'Idempotency-Key': const Uuid().v4()},
+      );
+      final task = await _waitForMediaTask(accepted);
+      final mediaUrl = task['mediaUrl']?.toString();
+      if (mediaUrl == null || !mediaUrl.startsWith('/api/v1/media/')) {
+        throw StateError('图片任务没有返回有效的媒体地址。');
+      }
+      final media = await widget.api.getBytes(
+        mediaUrl.replaceFirst('/api/v1', ''),
+      );
+      if (!mounted) return;
+      setState(
+        () => _messages.add({
+          'role': 'assistant',
+          'content': prompt.trim(),
+          'mediaBytes': media.bodyBytes,
+          'mediaMime': media.headers['content-type'] ?? 'image/png',
+        }),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _mediaBusy = false);
+    }
+  }
+
+  Future<void> _speak(Map<String, dynamic> message) async {
+    if (_mediaBusy) return;
+    setState(() => _mediaBusy = true);
+    try {
+      final accepted = await widget.api.post(
+        '/media-tasks/tts',
+        {
+          'text': message['content']?.toString() ?? '',
+          if (message['characterId'] != null)
+            'characterId': message['characterId'].toString(),
+        },
+        headers: {'Idempotency-Key': const Uuid().v4()},
+      );
+      final task = await _waitForMediaTask(accepted);
+      final mediaUrl = task['mediaUrl']?.toString();
+      if (mediaUrl == null || !mediaUrl.startsWith('/api/v1/media/')) {
+        throw StateError('语音任务没有返回有效的媒体地址。');
+      }
+      final media = await widget.api.getBytes(
+        mediaUrl.replaceFirst('/api/v1', ''),
+      );
+      if (!mounted) return;
+      await _audioPlayer.play(
+        BytesSource(media.bodyBytes, mimeType: media.headers['content-type']),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _mediaBusy = false);
+    }
+  }
+
+  Future<void> _sendGroup(String text) async {
+    final job = await widget.api.post(
+      '/conversations/${Uri.encodeComponent(widget.conversation['id'].toString())}/jobs',
+      {
+        'content': text,
+        'mode': _groupMode,
+        if (_groupMode == 'manual' && _speakerId != null)
+          'speakerIds': [_speakerId],
+      },
+      headers: {'Idempotency-Key': const Uuid().v4()},
+    );
+    final jobId = job['jobId']?.toString();
+    if (jobId == null || jobId.isEmpty) {
+      throw const FormatException('服务器没有返回群聊任务编号。');
+    }
+    var cursor = 0;
+    var status = job['status']?.toString() ?? 'queued';
+    for (var attempt = 0; attempt < 600; attempt++) {
+      if (!mounted) return;
+      final events = await widget.api.get(
+        '/jobs/${Uri.encodeComponent(jobId)}/events?after=$cursor',
+      );
+      final items = _items(events['items']);
+      for (final event in items) {
+        final type = event['type']?.toString();
+        final characterId = event['characterId']?.toString();
+        if (type == 'member.running' && characterId != null) {
+          setState(() {
+            _speakerId = characterId;
+            _streaming = '';
+          });
+        } else if (type == 'delta' && characterId != null) {
+          setState(() {
+            if (_speakerId != characterId) {
+              _speakerId = characterId;
+              _streaming = '';
+            }
+            _streaming += event['text']?.toString() ?? '';
+          });
+        } else if (type == 'member.failed' || type == 'member.uncertain') {
+          setState(() => _error = event['error']?.toString() ?? '群聊角色生成失败。');
+        }
+      }
+      cursor = (events['nextCursor'] as num?)?.toInt() ?? cursor;
+      status = events['status']?.toString() ?? status;
+      if (const {
+        'succeeded',
+        'failed',
+        'cancelled',
+        'uncertain',
+      }.contains(status)) {
+        final loaded = await _load();
+        if (!loaded) throw StateError(_error ?? '无法确认群聊结果是否已保存。');
+        if (status != 'succeeded') {
+          throw StateError('群聊任务状态：$status');
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    throw StateError('群聊任务仍在后台运行，请稍后刷新对话。');
+  }
+
   Future<void> _send() async {
     final text = _composer.text.trim();
     if (text.isEmpty || _sending) return;
@@ -1252,6 +2157,40 @@ class _ChatPageState extends State<_ChatPage> {
         },
       ];
     });
+    if (widget.conversation['type'] == 'group') {
+      try {
+        await _sendGroup(text);
+      } catch (error) {
+        if (!mounted) return;
+        final reloaded = await _load();
+        if (!mounted) return;
+        if (!reloaded) _messages = previousMessages;
+        final accepted = _messages
+            .skip(previousMessages.length)
+            .any(
+              (message) =>
+                  message['role'] == 'user' && message['content'] == text,
+            );
+        if (!accepted && _composer.text.isEmpty) _composer.text = text;
+        setState(() {
+          _error = error.toString();
+          if (_streaming.isNotEmpty) {
+            _messages = [
+              ..._messages,
+              {'role': 'assistant', 'content': _streaming, 'incomplete': true},
+            ];
+          }
+        });
+      } finally {
+        if (mounted) {
+          setState(() {
+            _sending = false;
+            _streaming = '';
+          });
+        }
+      }
+      return;
+    }
     final events = StreamIterator(
       widget.api.sendMessage(
         conversationId: widget.conversation['id'].toString(),
@@ -1322,26 +2261,51 @@ class _ChatPageState extends State<_ChatPage> {
     ),
     body: Column(
       children: [
-        if (widget.conversation['type'] == 'group' && _members.isNotEmpty)
+        if (widget.conversation['type'] == 'group' && _members.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: DropdownButtonFormField<String>(
-              initialValue: _speakerId,
+              key: const ValueKey('group-mode'),
+              initialValue: _groupMode,
               decoration: const InputDecoration(
-                labelText: '本轮发言角色',
+                labelText: '回复方式',
                 border: OutlineInputBorder(),
               ),
-              items: _members
-                  .map(
-                    (member) => DropdownMenuItem(
-                      value: member['id']?.toString(),
-                      child: Text(member['name']?.toString() ?? ''),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) => setState(() => _speakerId = value),
+              items: const [
+                DropdownMenuItem(value: 'manual', child: Text('指定角色')),
+                DropdownMenuItem(value: 'natural', child: Text('自动接龙（自然选择）')),
+              ],
+              onChanged: _sending
+                  ? null
+                  : (value) {
+                      if (value != null) setState(() => _groupMode = value);
+                    },
             ),
           ),
+          if (_groupMode == 'manual')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: DropdownButtonFormField<String>(
+                key: const ValueKey('group-speaker'),
+                initialValue: _speakerId,
+                decoration: const InputDecoration(
+                  labelText: '本轮发言角色',
+                  border: OutlineInputBorder(),
+                ),
+                items: _members
+                    .map(
+                      (member) => DropdownMenuItem(
+                        value: member['id']?.toString(),
+                        child: Text(member['name']?.toString() ?? ''),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _sending
+                    ? null
+                    : (value) => setState(() => _speakerId = value),
+              ),
+            ),
+        ],
         if (_error != null)
           MaterialBanner(
             content: Text(_error!),
@@ -1385,6 +2349,27 @@ class _ChatPageState extends State<_ChatPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (message['mediaBytes'] is Uint8List)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(
+                                message['mediaBytes'] as Uint8List,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) =>
+                                    const Text('图片无法显示。'),
+                              ),
+                            ),
+                          if (assistant &&
+                              !streaming &&
+                              (message['content']?.toString().isNotEmpty ??
+                                  false))
+                            IconButton(
+                              tooltip: '朗读',
+                              onPressed: _mediaBusy
+                                  ? null
+                                  : () => _speak(message),
+                              icon: const Icon(Icons.volume_up_outlined),
+                            ),
                           if (assistant && message['characterName'] != null)
                             Text(
                               message['characterName'].toString(),
@@ -1409,6 +2394,11 @@ class _ChatPageState extends State<_ChatPage> {
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
             child: Row(
               children: [
+                IconButton(
+                  tooltip: '生成图片',
+                  onPressed: _mediaBusy || _sending ? null : _createImage,
+                  icon: const Icon(Icons.image_outlined),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _composer,

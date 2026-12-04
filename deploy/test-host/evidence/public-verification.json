@@ -1,0 +1,102 @@
+{
+  "checked_at_utc": "2026-12-04T13:30:23.313749+00:00",
+  "base_url": "https://chat.mfpf.kdns.fr",
+  "tls_certificate_validation": "enabled; system trust store; no insecure option",
+  "redirects": "refused",
+  "checks": [
+    {
+      "path": "/healthz",
+      "expected_status": 200,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a516dff1ad1-LAX",
+      "expected_json_matches": true,
+      "body": {
+        "status": "ok"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/me",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a515a6316a8-SJC",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/characters",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a514f83a6c4-SJC",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/llm-api-profiles",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a514af39657-SJC",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/conversations",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a544ab633ad-LAX",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/stats",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a545b0267e9-SJC",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/v1/media-configs",
+      "expected_status": 401,
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "server": "cloudflare",
+      "cf_ray": "a64b2a54afd407f2-LAX",
+      "expected_json_matches": true,
+      "body": {
+        "error": "unauthorized"
+      },
+      "passed": true
+    }
+  ],
+  "passed": 7,
+  "total": 7,
+  "complete": true
+}

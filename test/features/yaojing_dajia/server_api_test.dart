@@ -69,6 +69,44 @@ void main() {
   });
 
   test(
+    'media requests attach idempotency keys and read private bytes',
+    () async {
+      final requests = <http.BaseRequest>[];
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/auth/login')) {
+            return http.Response('{"accessToken":"test-session"}', 200);
+          }
+          if (request.method == 'POST') {
+            return http.Response('{"id":"task-1"}', 202);
+          }
+          return http.Response.bytes(
+            [1, 2, 3],
+            200,
+            headers: {'content-type': 'image/png'},
+          );
+        }),
+      );
+      addTearDown(api.close);
+      await api.setServerUrl('https://example.com');
+      await api.login(username: 'tester', password: 'password');
+
+      await api.post(
+        '/media-tasks/images',
+        {'prompt': 'a cat'},
+        headers: {'Idempotency-Key': 'request-1'},
+      );
+      final bytes = await api.getBytes('/media/task-1');
+
+      expect(requests[1].headers['idempotency-key'], 'request-1');
+      expect(requests.last.headers['authorization'], 'Bearer test-session');
+      expect(bytes.bodyBytes, [1, 2, 3]);
+      expect(bytes.headers['content-type'], 'image/png');
+    },
+  );
+
+  test(
     'successful non-object responses are rejected rather than silently accepted',
     () async {
       final api = YaojingServerApi(

@@ -78,10 +78,11 @@ class YaojingServerApi {
     String path, {
     Map<String, dynamic>? body,
     bool authenticated = true,
+    Map<String, String> headers = const {},
   }) async {
     final uri = _uri(path);
     final request = http.Request(method, uri)
-      ..headers.addAll(_headers(authenticated: authenticated));
+      ..headers.addAll({..._headers(authenticated: authenticated), ...headers});
     if (body != null) request.body = jsonEncode(body);
     final response = await http.Response.fromStream(
       await _client.send(request).timeout(const Duration(seconds: 30)),
@@ -114,8 +115,32 @@ class YaojingServerApi {
   }
 
   Future<Map<String, dynamic>> get(String path) => _send('GET', path);
-  Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) =>
-      _send('POST', path, body: body);
+  Future<http.Response> getBytes(String path) async {
+    final response = await http.Response.fromStream(
+      await _client
+          .send(
+            http.Request('GET', _uri(path))
+              ..headers.addAll({
+                'accept': '*/*',
+                if (_token != null) 'authorization': 'Bearer $_token',
+              }),
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw YaojingApiException(
+        response.statusCode,
+        '媒体请求失败（${response.statusCode}）。',
+      );
+    }
+    return response;
+  }
+
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, dynamic> body, {
+    Map<String, String> headers = const {},
+  }) => _send('POST', path, body: body, headers: headers);
   Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body) =>
       _send('PUT', path, body: body);
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);

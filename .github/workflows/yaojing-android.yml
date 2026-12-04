@@ -44,7 +44,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.YAOJING_KEY_ALIAS }}
         run: |
           python3 -c 'import os,base64; from pathlib import Path; p=Path("android/app/yaojing-release.p12"); p.write_bytes(base64.b64decode(os.environ["KEYSTORE_BASE64"],validate=True)); p.chmod(0o600); q=Path("android/key.properties"); q.write_text("storeFile=yaojing-release.p12\nstorePassword="+os.environ["STORE_PASSWORD"]+"\nkeyPassword="+os.environ["KEY_PASSWORD"]+"\nkeyAlias="+os.environ["KEY_ALIAS"]+"\n"); q.chmod(0o600)'
-      - run: flutter build apk --release --no-pub
+      # Flutter 3.47 regenerates the release-only plugin registrant during pub-enabled
+      # verification. --no-pub leaves dev-only Android plugins in the registrant.
+      - run: flutter build apk --release
       - name: Verify APK identity and signature
         shell: bash
         run: |
