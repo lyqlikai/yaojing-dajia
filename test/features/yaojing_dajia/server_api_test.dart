@@ -35,6 +35,22 @@ void main() {
     },
   );
 
+  test('streaming HTML errors preserve gateway HTTP status', () async {
+    final api = YaojingServerApi(
+      client: MockClient(
+        (_) async => http.Response('<html>bad gateway</html>', 502),
+      ),
+    );
+    addTearDown(api.close);
+    await api.setServerUrl('https://example.com');
+    await expectLater(
+      api.sendMessage(conversationId: 'test', content: 'hello').toList(),
+      throwsA(
+        isA<YaojingApiException>().having((e) => e.statusCode, 'status', 502),
+      ),
+    );
+  });
+
   test('expired remote session does not prevent local logout', () async {
     final api = YaojingServerApi(
       client: MockClient((request) async {

@@ -189,7 +189,12 @@ class YaojingServerApi {
         .timeout(const Duration(seconds: 30));
     if (response.statusCode != 200) {
       final text = await response.stream.bytesToString();
-      final payload = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      dynamic payload;
+      try {
+        payload = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      } on FormatException {
+        // Gateway errors may be HTML; the HTTP status remains authoritative.
+      }
       throw YaojingApiException(
         response.statusCode,
         payload is Map ? payload['message']?.toString() ?? '发送失败。' : '发送失败。',
