@@ -1,0 +1,56 @@
+name: 妖精打架 Android build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v3
+      - run: flutter pub get --enforce-lockfile
+      - run: dart analyze --fatal-infos lib/features/yaojing_dajia
+      - run: flutter test --no-pub test/features/yaojing_dajia
+      - run: dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
+      - name: Configure project release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.YAOJING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.YAOJING_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.YAOJING_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.YAOJING_KEY_ALIAS }}
+        run: |
+          python3 -c 'import os,base64; from pathlib import Path; p=Path("android/app/yaojing-release.p12"); p.write_bytes(base64.b64decode(os.environ["KEYSTORE_BASE64"],validate=True)); p.chmod(0o600); q=Path("android/key.properties"); q.write_text("storeFile=yaojing-release.p12\nstorePassword="+os.environ["STORE_PASSWORD"]+"\nkeyPassword="+os.environ["KEY_PASSWORD"]+"\nkeyAlias="+os.environ["KEY_ALIAS"]+"\n"); q.chmod(0o600)'
+      - run: flutter build apk --release --no-pub
+      - name: Verify APK identity and signature
+        shell: bash
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | tee apk-badging.txt
+          python3 -c 'from pathlib import Path; s=Path("apk-badging.txt").read_text(); assert "com.luoyuqing.yaojingdajia" in s; assert "妖精打架" in s'
+          sha256sum "$APK" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yaojing-dajia-android-release
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            SHA256SUMS
+            apk-badging.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -1,50 +1,17 @@
  <manifest xmlns:android="http://schemas.android.com/apk/res/android"
      xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Photo access for picking images -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.VIBRATE"/>
-    <!-- Microphone access for voice input waveform -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Foreground service + notifications for background execution (Android only) -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-     <!-- Assistant local tools: calendar query/create -->
-     <uses-permission android:name="android.permission.READ_CALENDAR" />
-     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
-     <!-- Assistant local tools: one-shot foreground location -->
-     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-     <uses-feature android:name="android.hardware.location" android:required="false" />
-     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
-     <uses-feature android:name="android.hardware.location.network" android:required="false" />
-     <!-- Assistant local tools: screen time. Special permission granted by the
-          user via the 'Usage access' settings page (opened by the tool). -->
-     <uses-permission
-         android:name="android.permission.PACKAGE_USAGE_STATS"
-         tools:ignore="ProtectedPermissions" />
+     <uses-permission android:name="android.permission.INTERNET" />
     <!-- OS auto-backup/device-transfer can restore a partial SQLite file
          family (db without -wal, receipt without db), which the fail-closed
          startup gate rejects. Kelivo ships its own backup (WebDAV/S3/local
          export), so system backup is disabled. -->
     <application
-        android:label="Kelivo"
+        android:label="妖精打架"
         android:name=".KelivoApplication"
         android:appCategory="productivity"
         android:allowBackup="false"
         android:fullBackupContent="false"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher">
         <!-- Shares from another task must reach the existing chat composer. -->

@@ -1,0 +1,211 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class YaojingApiException implements Exception {
+  const YaojingApiException(this.statusCode, this.message);
+  final int statusCode;
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class YaojingServerApi {
+  YaojingServerApi({http.Client? client, FlutterSecureStorage? storage})
+    : _client = client ?? http.Client(),
+      _storage = storage ?? const FlutterSecureStorage();
+
+  static const _serverKey = 'yaojing.server_url';
+  static const _tokenKey = 'yaojing.session_token';
+  final http.Client _client;
+  final FlutterSecureStorage _storage;
+  String? _baseUrl;
+  String? _token;
+
+  String? get baseUrl => _baseUrl;
+  bool get isAuthenticated => _token?.isNotEmpty ?? false;
+
+  Future<void> load() async {
+    final preferences = await SharedPreferences.getInstance();
+    _baseUrl = preferences.getString(_serverKey);
+    _token = await _storage.read(key: _tokenKey);
+  }
+
+  Future<void> setServerUrl(String value) async {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      throw const FormatException('请输入有效的服务器地址。');
+    }
+    final localHost = const {
+      'localhost',
+      '127.0.0.1',
+      '::1',
+    }.contains(uri.host);
+    if (uri.scheme != 'https' && !(localHost && uri.scheme == 'http')) {
+      throw const FormatException('服务器必须使用 HTTPS（本机测试可用 localhost）。');
+    }
+    if (uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+      throw const FormatException('服务器地址不能包含账号、查询参数或片段。');
+    }
+    final normalized = uri
+        .replace(path: uri.path.replaceFirst(RegExp(r'/+$'), ''))
+        .toString()
+        .replaceFirst(RegExp(r'/+$'), '');
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_serverKey, normalized);
+    _baseUrl = normalized;
+    _token = null;
+    await _storage.delete(key: _tokenKey);
+  }
+
+  Uri _uri(String path) {
+    final base = _baseUrl;
+    if (base == null || base.isEmpty) throw const FormatException('请先设置服务器地址。');
+    return Uri.parse('$base/api/v1$path');
+  }
+
+  Map<String, String> _headers({bool authenticated = true}) => {
+    'accept': 'application/json',
+    'content-type': 'application/json',
+    if (authenticated && _token != null) 'authorization': 'Bearer $_token',
+  };
+
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    bool authenticated = true,
+  }) async {
+    final uri = _uri(path);
+    final request = http.Request(method, uri)
+      ..headers.addAll(_headers(authenticated: authenticated));
+    if (body != null) request.body = jsonEncode(body);
+    final response = await http.Response.fromStream(
+      await _client.send(request).timeout(const Duration(seconds: 30)),
+    );
+    dynamic decoded;
+    try {
+      decoded = response.body.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(response.body);
+    } on FormatException {
+      if (response.statusCode >= 200 && response.statusCode < 300) rethrow;
+    }
+    final payload = decoded is Map<String, dynamic>
+        ? decoded
+        : <String, dynamic>{};
+    if (response.statusCode >= 200 &&
+        response.statusCode < 300 &&
+        decoded is! Map<String, dynamic>) {
+      throw const FormatException('服务器返回了无效的数据格式。');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw YaojingApiException(
+        response.statusCode,
+        payload['message']?.toString() ??
+            payload['error']?.toString() ??
+            '服务器请求失败（${response.statusCode}）。',
+      );
+    }
+    return payload;
+  }
+
+  Future<Map<String, dynamic>> get(String path) => _send('GET', path);
+  Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) =>
+      _send('POST', path, body: body);
+  Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body) =>
+      _send('PUT', path, body: body);
+  Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
+
+  Future<Map<String, dynamic>> setup({
+    required String setupToken,
+    required String username,
+    required String password,
+  }) async {
+    final result = await _send(
+      'POST',
+      '/setup',
+      authenticated: false,
+      body: {
+        'setupToken': setupToken,
+        'username': username,
+        'password': password,
+      },
+    );
+    await _saveToken(result['accessToken']?.toString());
+    return result;
+  }
+
+  Future<Map<String, dynamic>> login({
+    required String username,
+    required String password,
+  }) async {
+    final result = await _send(
+      'POST',
+      '/auth/login',
+      authenticated: false,
+      body: {'username': username, 'password': password},
+    );
+    await _saveToken(result['accessToken']?.toString());
+    return result;
+  }
+
+  Future<void> _saveToken(String? token) async {
+    if (token == null || token.isEmpty) {
+      throw const FormatException('服务器没有返回有效的登录会话。');
+    }
+    _token = token;
+    await _storage.write(key: _tokenKey, value: token);
+  }
+
+  Future<void> logout() async {
+    try {
+      await _send('POST', '/auth/logout', body: const {});
+    } on YaojingApiException catch (error) {
+      if (error.statusCode != 401) rethrow;
+    } finally {
+      _token = null;
+      await _storage.delete(key: _tokenKey);
+    }
+  }
+
+  Stream<Map<String, dynamic>> sendMessage({
+    required String conversationId,
+    required String content,
+    String? speakerId,
+  }) async* {
+    final request =
+        http.Request('POST', _uri('/conversations/$conversationId/messages'))
+          ..headers.addAll({..._headers(), 'accept': 'text/event-stream'})
+          ..body = jsonEncode({
+            'content': content,
+            if (speakerId != null) 'speakerId': speakerId,
+          });
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      final text = await response.stream.bytesToString();
+      final payload = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      throw YaojingApiException(
+        response.statusCode,
+        payload is Map ? payload['message']?.toString() ?? '发送失败。' : '发送失败。',
+      );
+    }
+    await for (final line
+        in response.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final raw = line.substring(5).trim();
+      if (raw.isEmpty) continue;
+      final event = jsonDecode(raw);
+      if (event is Map<String, dynamic>) yield event;
+    }
+  }
+
+  void close() => _client.close();
+}
