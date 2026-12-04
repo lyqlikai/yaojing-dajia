@@ -23,6 +23,9 @@ jobs:
           channel: stable
           cache: true
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
       - run: flutter pub get --enforce-lockfile
       - run: dart analyze --fatal-infos lib/features/yaojing_dajia
       - run: flutter test --no-pub test/features/yaojing_dajia
@@ -45,12 +48,40 @@ jobs:
           "$BUILD_TOOLS/aapt" dump badging "$APK" | tee apk-badging.txt
           python3 -c 'from pathlib import Path; s=Path("apk-badging.txt").read_text(); assert "com.luoyuqing.yaojingdajia" in s; assert "妖精打架" in s'
           sha256sum "$APK" > SHA256SUMS
+      - name: Enable KVM for emulator verification
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch signed APK on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install build/app/outputs/flutter-apk/app-release.apk
+            adb logcat -c
+            adb shell monkey -p com.luoyuqing.yaojingdajia -c android.intent.category.LAUNCHER 1
+            sleep 10
+            adb shell pidof com.luoyuqing.yaojingdajia
+            adb logcat -d > android-launch-log.txt
+            adb shell uiautomator dump /sdcard/yaojing-window.xml
+            adb pull /sdcard/yaojing-window.xml android-window.xml
+            adb shell screencap -p /sdcard/yaojing-launch.png
+            adb pull /sdcard/yaojing-launch.png android-launch.png
+            python3 -c 'from pathlib import Path; s=Path("android-window.xml").read_text(); assert "妖精打架" in s; assert "服务器" in s; log=Path("android-launch-log.txt").read_text(); assert "FATAL EXCEPTION" not in log'
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: yaojing-dajia-android-release
           path: |
             build/app/outputs/flutter-apk/app-release.apk
             SHA256SUMS
             apk-badging.txt
+            android-launch-log.txt
+            android-window.xml
+            android-launch.png
           if-no-files-found: error
           retention-days: 14
