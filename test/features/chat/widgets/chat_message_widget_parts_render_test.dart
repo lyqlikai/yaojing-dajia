@@ -22,6 +22,7 @@ import 'package:Kelivo/features/chat/widgets/chat_message_widget.dart';
 import 'package:Kelivo/features/chat/services/conversation_find_service.dart';
 import 'package:Kelivo/shared/markdown/markdown_with_code_highlight.dart';
 import 'package:Kelivo/shared/widgets/app_selection_area.dart';
+import 'package:Kelivo/utils/safe_resize_image.dart';
 import 'package:Kelivo/features/chat/widgets/quote_source_anchor.dart';
 import 'package:markstream/markstream.dart' show MarkstreamSelectionScope;
 import 'package:Kelivo/features/chat/widgets/timeline_projection.dart';
@@ -1089,7 +1090,7 @@ void main() {
   );
 
   testWidgets(
-    'structured image restores viewer, aspect, bubble, and ResizeImage',
+    'structured image restores viewer, aspect, bubble, and SafeResizeImage',
     (tester) async {
       const png =
           'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD5N/qhAAAAEklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -1121,7 +1122,11 @@ void main() {
       );
       final image = tester.widget<Image>(find.byType(Image).first);
       expect(image.height, isNot(kTimelineImageBlockHeight));
-      expect(image.image, isA<ResizeImage>());
+      expect(image.image, isA<SafeResizeImage>());
+      final resized = image.image as SafeResizeImage;
+      expect(resized.width, greaterThan(0));
+      expect(resized.height, greaterThan(0));
+      expect(resized.fit, SafeResizeFit.contain);
       expect(find.byType(ImageViewerPage), findsNothing);
 
       await tester.tap(
