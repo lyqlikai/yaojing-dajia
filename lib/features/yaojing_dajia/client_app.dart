@@ -18,6 +18,100 @@ List<Map<String, dynamic>> _items(dynamic value) => value is List
           .toList()
     : <Map<String, dynamic>>[];
 
+class _PageIntro extends StatelessWidget {
+  const _PageIntro({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      color: colors.primaryContainer,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surface.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: SizedBox(
+                width: 52,
+                height: 52,
+                child: Icon(icon, size: 27, color: colors.primary),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onPrimaryContainer.withValues(alpha: 0.82),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyStateCard extends StatelessWidget {
+  const _EmptyStateCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    elevation: 0,
+    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+      child: Column(
+        children: [
+          Icon(icon, size: 38, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(height: 12),
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(subtitle, textAlign: TextAlign.center),
+        ],
+      ),
+    ),
+  );
+}
+
 // A dialog's pop future completes before its reverse animation unmounts fields.
 // Keep their controllers alive until the dialog subtree is actually disposed.
 class _DialogControllers extends StatefulWidget {
@@ -115,6 +209,39 @@ class _YaojingDajiaAppState extends State<YaojingDajiaApp> {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8156D8)),
       useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xFFFAF8FC),
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: 76,
+        elevation: 0,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: selected ? 12 : 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          );
+        }),
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true,
+        fillColor: Color(0xFFF6F2F8),
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
     ),
     home: _loading
         ? const Scaffold(body: Center(child: CircularProgressIndicator()))
@@ -503,43 +630,82 @@ class _ConversationsPageState extends State<_ConversationsPage> {
         ? const Center(child: CircularProgressIndicator())
         : _error != null
         ? Center(child: Text(_error!))
-        : _conversations.isEmpty
-        ? const Center(child: Text('还没有对话，点右下角开始聊天。'))
         : RefreshIndicator(
             onRefresh: _load,
-            child: ListView.builder(
-              itemCount: _conversations.length,
-              itemBuilder: (context, index) {
-                final item = _conversations[index];
-                final members = _items(item['members'])
-                    .map((member) => member['name']?.toString() ?? '')
-                    .where((name) => name.isNotEmpty)
-                    .join('、');
-                return ListTile(
-                  leading: CircleAvatar(
-                    child: Icon(
-                      item['type'] == 'group' ? Icons.groups : Icons.face,
-                    ),
-                  ),
-                  title: Text(item['title']?.toString() ?? members),
-                  subtitle: Text(
-                    (item['lastMessage']?.toString().isNotEmpty ?? false)
-                        ? item['lastMessage'].toString()
-                        : members,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            _ChatPage(api: widget.api, conversation: item),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              children: [
+                const _PageIntro(
+                  icon: Icons.forum_outlined,
+                  title: '最近对话',
+                  subtitle: '继续一段熟悉的故事，或开启一场新的聊天。',
+                ),
+                const SizedBox(height: 14),
+                if (_conversations.isEmpty)
+                  const _EmptyStateCard(
+                    icon: Icons.chat_bubble_outline,
+                    title: '还没有对话',
+                    subtitle: '点击右下角的加号，选择数字人开始聊天。',
+                  )
+                else
+                  ..._conversations.map((item) {
+                    final members = _items(item['members'])
+                        .map((member) => member['name']?.toString() ?? '')
+                        .where((name) => name.isNotEmpty)
+                        .join('、');
+                    final lastMessage = item['lastMessage']?.toString() ?? '';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          leading: CircleAvatar(
+                            radius: 25,
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.primaryContainer,
+                            child: Icon(
+                              item['type'] == 'group'
+                                  ? Icons.groups
+                                  : Icons.face_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          title: Text(
+                            item['title']?.toString() ?? members,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              lastMessage.isNotEmpty ? lastMessage : members,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => _ChatPage(
+                                  api: widget.api,
+                                  conversation: item,
+                                ),
+                              ),
+                            );
+                            await _load();
+                          },
+                        ),
                       ),
                     );
-                    await _load();
-                  },
-                );
-              },
+                  }),
+              ],
             ),
           ),
   );
@@ -592,118 +758,12 @@ class _CharactersPageState extends State<_CharactersPage> {
       final result = await widget.api.get('/llm-api-profiles');
       if (!mounted) return;
       _profiles = _items(result['items']);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-      return;
-    } finally {
-      _openingCharacter = false;
-    }
-
-    final name = TextEditingController();
-    final prompt = TextEditingController();
-    final relation = TextEditingController();
-    final preferences = TextEditingController();
-    final location = TextEditingController();
-    final appearance = TextEditingController();
-    String? profileId = _profiles.isEmpty
-        ? null
-        : _profiles.first['id']?.toString();
-    final payload = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (dialogContext) => _DialogControllers(
-        controllers: [
-          name,
-          prompt,
-          relation,
-          preferences,
-          location,
-          appearance,
-        ],
-        child: StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('新建数字人'),
-            content: SizedBox(
-              width: 480,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: name,
-                      decoration: const InputDecoration(labelText: '名称'),
-                    ),
-                    TextField(
-                      controller: prompt,
-                      minLines: 2,
-                      maxLines: 5,
-                      decoration: const InputDecoration(labelText: '人设提示词'),
-                    ),
-                    TextField(
-                      controller: relation,
-                      decoration: const InputDecoration(labelText: '与你的关系'),
-                    ),
-                    TextField(
-                      controller: preferences,
-                      decoration: const InputDecoration(labelText: '说话偏好'),
-                    ),
-                    TextField(
-                      controller: location,
-                      decoration: const InputDecoration(labelText: '所在地'),
-                    ),
-                    TextField(
-                      controller: appearance,
-                      decoration: const InputDecoration(labelText: '外貌设定'),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: profileId,
-                      decoration: const InputDecoration(
-                        labelText: 'LLM API 配置',
-                      ),
-                      items: _profiles
-                          .map(
-                            (profile) => DropdownMenuItem(
-                              value: profile['id']?.toString(),
-                              child: Text(profile['name']?.toString() ?? '未命名'),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) =>
-                          setDialogState(() => profileId = value),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, {
-                  'name': name.text.trim(),
-                  'systemPrompt': prompt.text,
-                  'userRelationship': relation.text,
-                  'speakingPreferences': preferences.text,
-                  'location': location.text,
-                  'appearance': appearance.text,
-                  'llmProfileId': profileId,
-                  'contextLimit': 128000,
-                }),
-                child: const Text('保存'),
-              ),
-            ],
-          ),
+      final payload = await Navigator.of(context).push<Map<String, dynamic>>(
+        MaterialPageRoute<Map<String, dynamic>>(
+          builder: (_) => _CharacterEditorPage(profiles: _profiles),
         ),
-      ),
-    );
-    if (payload == null) return;
-    try {
+      );
+      if (payload == null || !mounted) return;
       await widget.api.post('/characters', payload);
       await _load();
     } catch (error) {
@@ -712,6 +772,8 @@ class _CharactersPageState extends State<_CharactersPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(error.toString())));
       }
+    } finally {
+      _openingCharacter = false;
     }
   }
 
@@ -730,44 +792,441 @@ class _CharactersPageState extends State<_CharactersPage> {
         ? const Center(child: CircularProgressIndicator())
         : _error != null
         ? Center(child: Text(_error!))
-        : _characters.isEmpty
-        ? const Center(child: Text('创建你的第一个数字人。'))
         : RefreshIndicator(
             onRefresh: _load,
-            child: ListView.builder(
-              itemCount: _characters.length,
-              itemBuilder: (context, index) {
-                final character = _characters[index];
-                return Card(
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              children: [
+                _PageIntro(
+                  icon: Icons.face_retouching_natural_outlined,
+                  title: '角色空间',
+                  subtitle: '管理你的数字人，随时完善个性与记忆。',
+                  trailing: CircleAvatar(
+                    backgroundColor: Theme.of(context).colorScheme.surface,
+                    child: Text('${_characters.length}'),
                   ),
-                  child: ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.face)),
-                    title: Text(character['name']?.toString() ?? ''),
-                    subtitle: Text(
-                      '${character['llmProfileName'] ?? '未配置 API'} · ${character['location'] ?? ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => _MemoriesPage(
-                            api: widget.api,
-                            character: character,
+                ),
+                const SizedBox(height: 14),
+                if (_characters.isEmpty)
+                  const _EmptyStateCard(
+                    icon: Icons.person_add_alt_1_outlined,
+                    title: '创建你的第一个数字人',
+                    subtitle: '从名字和个性开始，之后还可以配置记忆与声音。',
+                  )
+                else
+                  ..._characters.map((character) {
+                    final profile = character['llmProfileName']?.toString();
+                    final location = character['location']?.toString() ?? '';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
                           ),
+                          leading: CircleAvatar(
+                            radius: 25,
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.primaryContainer,
+                            child: Icon(
+                              Icons.face_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          title: Text(
+                            character['name']?.toString() ?? '',
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '${profile?.isNotEmpty == true ? profile : '未配置 API'}${location.isNotEmpty ? ' · $location' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => _MemoriesPage(
+                                  api: widget.api,
+                                  character: character,
+                                ),
+                              ),
+                            );
+                            if (mounted) await _load();
+                          },
                         ),
-                      );
-                      if (mounted) await _load();
-                    },
-                  ),
-                );
-              },
+                      ),
+                    );
+                  }),
+              ],
             ),
           ),
+  );
+}
+
+class _CharacterEditorPage extends StatefulWidget {
+  const _CharacterEditorPage({required this.profiles});
+
+  final List<Map<String, dynamic>> profiles;
+
+  @override
+  State<_CharacterEditorPage> createState() => _CharacterEditorPageState();
+}
+
+class _CharacterEditorPageState extends State<_CharacterEditorPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _prompt = TextEditingController();
+  final _relation = TextEditingController();
+  final _preferences = TextEditingController();
+  final _location = TextEditingController();
+  final _appearance = TextEditingController();
+  late String? _profileId = widget.profiles.isEmpty
+      ? null
+      : widget.profiles.first['id']?.toString();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _prompt.dispose();
+    _relation.dispose();
+    _preferences.dispose();
+    _location.dispose();
+    _appearance.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.of(context).pop<Map<String, dynamic>>({
+      'name': _name.text.trim(),
+      'systemPrompt': _prompt.text,
+      'userRelationship': _relation.text,
+      'speakingPreferences': _preferences.text,
+      'location': _location.text,
+      'appearance': _appearance.text,
+      'llmProfileId': _profileId,
+      'contextLimit': 128000,
+    });
+  }
+
+  Widget _section({
+    required BuildContext context,
+    required IconData icon,
+    required String title,
+    required String description,
+    required Widget child,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Icon(icon, color: colors.onPrimaryContainer),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        description,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pair(Widget first, Widget second, {required bool wide}) => wide
+      ? Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: 14),
+            Expanded(child: second),
+          ],
+        )
+      : Column(children: [first, const SizedBox(height: 14), second]);
+
+  InputDecoration _inputDecoration(
+    String label, {
+    String? hint,
+    String? helper,
+  }) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    helperText: helper,
+    border: const OutlineInputBorder(),
+    alignLabelWithHint: true,
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('新建数字人'),
+      leading: IconButton(
+        tooltip: '返回',
+        onPressed: () => Navigator.of(context).maybePop(),
+        icon: const Icon(Icons.arrow_back),
+      ),
+    ),
+    body: LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 680;
+        return Form(
+          key: _formKey,
+          child: ListView(
+            padding: EdgeInsets.symmetric(
+              horizontal: wide ? 32 : 16,
+              vertical: 20,
+            ),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              Theme.of(context).colorScheme.primaryContainer,
+                              Theme.of(context).colorScheme.tertiaryContainer,
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.auto_awesome,
+                              size: 38,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 18),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '从一个名字开始',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '先定义核心个性，其余细节可以以后再补充。',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _section(
+                        context: context,
+                        icon: Icons.badge_outlined,
+                        title: '基本信息',
+                        description: '给你的新伙伴一个名字和生活背景。',
+                        child: _pair(
+                          TextFormField(
+                            controller: _name,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: _inputDecoration(
+                              '名称',
+                              hint: '例如：小月',
+                              helper: '必填',
+                            ),
+                            validator: (value) =>
+                                value == null || value.trim().isEmpty
+                                ? '请为数字人填写名称。'
+                                : null,
+                          ),
+                          TextFormField(
+                            controller: _location,
+                            decoration: _inputDecoration('所在地', hint: '例如：上海'),
+                          ),
+                          wide: wide,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _section(
+                        context: context,
+                        icon: Icons.favorite_outline,
+                        title: '个性设定',
+                        description: '添加背景与互动线索，让对话更有温度。',
+                        child: Column(
+                          children: [
+                            TextFormField(
+                              controller: _prompt,
+                              minLines: 3,
+                              maxLines: 7,
+                              decoration: _inputDecoration(
+                                '人设提示词',
+                                hint: '描述性格、经历、语气或希望遵守的边界',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            _pair(
+                              TextFormField(
+                                controller: _relation,
+                                decoration: _inputDecoration(
+                                  '与你的关系',
+                                  hint: '例如：青梅竹马',
+                                ),
+                              ),
+                              TextFormField(
+                                controller: _preferences,
+                                decoration: _inputDecoration(
+                                  '说话偏好',
+                                  hint: '例如：轻松、直接',
+                                ),
+                              ),
+                              wide: wide,
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _appearance,
+                              minLines: 1,
+                              maxLines: 3,
+                              decoration: _inputDecoration(
+                                '外貌设定',
+                                hint: '可选：描述外观特征',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _section(
+                        context: context,
+                        icon: Icons.cloud_outlined,
+                        title: '模型配置（选填）',
+                        description: '可以先保存角色，稍后再关联 LLM API 配置。',
+                        child: widget.profiles.isEmpty
+                            ? Text(
+                                '目前没有可用配置；创建角色后可在详情页关联。',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              )
+                            : DropdownButtonFormField<String>(
+                                key: const ValueKey('character-llm-profile'),
+                                initialValue: _profileId,
+                                isExpanded: true,
+                                decoration: _inputDecoration('LLM API 配置'),
+                                items: [
+                                  const DropdownMenuItem<String>(
+                                    value: null,
+                                    child: Text('暂不关联'),
+                                  ),
+                                  ...widget.profiles.map(
+                                    (profile) => DropdownMenuItem<String>(
+                                      value: profile['id']?.toString(),
+                                      child: Text(
+                                        profile['name']?.toString() ?? '未命名',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (value) =>
+                                    setState(() => _profileId = value),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+    bottomNavigationBar: SafeArea(
+      top: false,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: _save,
+                  icon: const Icon(Icons.check),
+                  label: const Text('保存'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -1586,37 +2045,81 @@ class _SettingsPageState extends State<_SettingsPage> {
     body: _loading
         ? const Center(child: CircularProgressIndicator())
         : ListView(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [
-              ListTile(
-                title: const Text('服务器'),
-                subtitle: Text(widget.api.baseUrl ?? '未设置'),
+              const _PageIntro(
+                icon: Icons.tune_outlined,
+                title: '服务与设置',
+                subtitle: '管理连接、模型与媒体服务，保持你的对话随时就绪。',
               ),
-              const Divider(),
-              ListTile(
-                leading: const Icon(Icons.perm_media_outlined),
-                title: const Text('媒体服务配置'),
-                subtitle: const Text('Latent 图片生成 · MiMo 语音合成'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => _MediaConfigsPage(api: widget.api),
+              const SizedBox(height: 18),
+              Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 8,
+                  ),
+                  leading: CircleAvatar(
+                    backgroundColor: Theme.of(
+                      context,
+                    ).colorScheme.primaryContainer,
+                    child: Icon(
+                      Icons.dns_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  title: const Text('服务器'),
+                  subtitle: Text(widget.api.baseUrl ?? '未设置'),
+                  trailing: const Icon(Icons.verified_user_outlined),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                child: Text(
+                  '服务配置',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              const Divider(),
-              ListTile(
-                title: const Text('LLM API 配置'),
-                subtitle: const Text('密钥只保存在服务器端'),
-                trailing: IconButton(
-                  onPressed: _addProfile,
-                  icon: const Icon(Icons.add),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(Icons.perm_media_outlined),
+                  title: const Text('媒体服务配置'),
+                  subtitle: const Text('Latent 图片生成 · MiMo 语音合成'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _MediaConfigsPage(api: widget.api),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(Icons.cloud_outlined),
+                  title: const Text('LLM API 配置'),
+                  subtitle: const Text('密钥只保存在服务器端'),
+                  trailing: IconButton(
+                    tooltip: '新增 LLM API',
+                    onPressed: _addProfile,
+                    icon: const Icon(Icons.add),
+                  ),
                 ),
               ),
               if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
               ..._profiles.map(
                 (profile) => Card(
@@ -2148,8 +2651,15 @@ class _StatsPageState extends State<_StatsPage> {
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 children: [
+                  const _PageIntro(
+                    icon: Icons.insights_outlined,
+                    title: '使用概览',
+                    subtitle: '回顾对话、图片生成与模型调用情况。',
+                  ),
+                  const SizedBox(height: 16),
                   Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 10,
@@ -2229,32 +2739,51 @@ class _StatsPageState extends State<_StatsPage> {
                         ),
                       ),
                   ],
-                  const SizedBox(height: 20),
-                  Text(
-                    '每日对话轮次',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 190,
-                    child: _DailyChart(
-                      values: rounds,
-                      color: Theme.of(context).colorScheme.primary,
-                      bars: true,
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '每日对话轮次',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 190,
+                            child: _DailyChart(
+                              values: rounds,
+                              color: Theme.of(context).colorScheme.primary,
+                              bars: true,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Text(
-                    '每日 Token 消耗',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 190,
-                    child: _DailyChart(
-                      values: tokens,
-                      color: Theme.of(context).colorScheme.tertiary,
-                      bars: false,
+                  const SizedBox(height: 14),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '每日 Token 消耗',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 190,
+                            child: _DailyChart(
+                              values: tokens,
+                              color: Theme.of(context).colorScheme.tertiary,
+                              bars: false,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -2274,23 +2803,51 @@ class _StatCard extends StatelessWidget {
   final String value;
   final IconData icon;
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 160,
-    child: Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(icon, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 8),
-            Text(value, style: Theme.of(context).textTheme.headlineSmall),
-            Text(title),
-          ],
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 160,
+      child: Card(
+        color: colors.surfaceContainerLow,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Icon(icon, color: colors.primary, size: 20),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                value,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DailyChart extends StatelessWidget {

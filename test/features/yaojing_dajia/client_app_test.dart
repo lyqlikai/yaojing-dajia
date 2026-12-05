@@ -971,6 +971,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('退出登录'), 250);
     await tester.tap(find.text('退出登录'));
     await tester.pumpAndSettle();
 
@@ -1407,7 +1408,141 @@ void main() {
   );
 
   testWidgets(
-    'character save keeps dialog controllers alive during dismissal',
+    'new character creation opens a full page with clear sections and cancel action',
+    (tester) async {
+      _storedSession();
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/llm-api-profiles')) {
+            return _json({
+              'items': [
+                {'id': 'profile-1', 'name': 'Optional profile'},
+              ],
+            });
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.person_add_alt_1));
+      await tester.pumpAndSettle();
+
+      expect(find.text('新建数字人'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('基本信息'), findsOneWidget);
+      expect(find.text('个性设定'), findsOneWidget);
+      expect(find.text('模型配置（选填）'), findsOneWidget);
+      expect(find.text('必填'), findsOneWidget);
+      expect(find.text('LLM API 配置'), findsOneWidget);
+      expect(find.text('保存'), findsOneWidget);
+      expect(find.text('取消'), findsOneWidget);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('数字人').last, findsOneWidget);
+      expect(find.text('基本信息'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'new character page validates required name on a narrow view and saves without a model',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      _storedSession();
+      Map<String, dynamic>? saved;
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/v1/characters' &&
+              request.method == 'POST') {
+            saved = jsonDecode(request.body) as Map<String, dynamic>;
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.person_add_alt_1));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('请为数字人填写名称。'), findsOneWidget);
+      expect(find.text('模型配置（选填）'), findsOneWidget);
+      expect(find.textContaining('目前没有可用配置'), findsOneWidget);
+      expect(saved, isNull);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, '名称'),
+        'Narrow fairy',
+      );
+      tester.testTextInput.hide();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+
+      expect(saved?['name'], 'Narrow fairy');
+      expect(saved?['llmProfileId'], isNull);
+      expect(saved?['contextLimit'], 128000);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('LLM profile can be left unlinked when profiles are available', (
+    tester,
+  ) async {
+    _storedSession();
+    Map<String, dynamic>? saved;
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/llm-api-profiles')) {
+          return _json({
+            'items': [
+              {'id': 'profile-1', 'name': 'Optional profile'},
+            ],
+          });
+        }
+        if (request.url.path == '/api/v1/characters' &&
+            request.method == 'POST') {
+          saved = jsonDecode(request.body) as Map<String, dynamic>;
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await tester.pumpWidget(YaojingDajiaApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数字人').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.person_add_alt_1));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -350));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('character-llm-profile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('暂不关联'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, '名称'),
+      'No-model fairy',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(saved?['name'], 'No-model fairy');
+    expect(saved?['llmProfileId'], isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'character save preserves entered values while the creation route dismisses',
     (tester) async {
       _storedSession();
       Map<String, dynamic>? saved;
@@ -1578,6 +1713,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).last, const Offset(0, -200));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('获取模型列表'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('new-model'));
@@ -1638,6 +1775,29 @@ void main() {
     expect(totalStat.crossAxisAlignment, CrossAxisAlignment.center);
     final wraps = tester.widgetList<Wrap>(find.byType(Wrap));
     expect(wraps.any((wrap) => wrap.alignment == WrapAlignment.center), isTrue);
+  });
+
+  testWidgets('main modules expose polished section headers', (tester) async {
+    _storedSession();
+    final api = YaojingServerApi(
+      client: MockClient((request) async => _json(_payload(request))),
+    );
+    await tester.pumpWidget(YaojingDajiaApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('最近对话'), findsOneWidget);
+
+    await tester.tap(find.text('数字人').last);
+    await tester.pumpAndSettle();
+    expect(find.text('角色空间'), findsOneWidget);
+
+    await tester.tap(find.text('统计').last);
+    await tester.pumpAndSettle();
+    expect(find.text('使用概览'), findsOneWidget);
+
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    expect(find.text('服务与设置'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
