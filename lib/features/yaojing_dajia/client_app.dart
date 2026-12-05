@@ -4,8 +4,11 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import 'release_checker.dart';
 import 'server_api.dart';
 
 List<Map<String, dynamic>> _items(dynamic value) => value is List
@@ -599,19 +602,16 @@ class _CharactersPageState extends State<_CharactersPage> {
     } finally {
       _openingCharacter = false;
     }
-    if (_profiles.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请先到设置页配置 LLM API。')));
-      return;
-    }
+
     final name = TextEditingController();
     final prompt = TextEditingController();
     final relation = TextEditingController();
     final preferences = TextEditingController();
     final location = TextEditingController();
     final appearance = TextEditingController();
-    String? profileId = _profiles.first['id']?.toString();
+    String? profileId = _profiles.isEmpty
+        ? null
+        : _profiles.first['id']?.toString();
     final payload = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (dialogContext) => _DialogControllers(
@@ -867,6 +867,106 @@ class _MemoriesPageState extends State<_MemoriesPage> {
     }
   });
 
+  Future<void> _associateLlmProfile() async {
+    try {
+      final response = await widget.api.get('/llm-api-profiles');
+      if (!mounted) return;
+      final profiles = _items(response['items']);
+      if (profiles.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('请先在设置中新增 LLM API 配置。')));
+        return;
+      }
+      var selected = widget.character['llmProfileId']?.toString();
+      if (!profiles.any((profile) => profile['id']?.toString() == selected)) {
+        selected = profiles.first['id']?.toString();
+      }
+      final profileId = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('关联 LLM API 配置'),
+            content: DropdownButtonFormField<String>(
+              initialValue: selected,
+              decoration: const InputDecoration(labelText: 'LLM API 配置'),
+              items: profiles
+                  .map(
+                    (profile) => DropdownMenuItem(
+                      value: profile['id']?.toString(),
+                      child: Text(profile['name']?.toString() ?? '未命名'),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => setDialogState(() => selected = value),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: selected == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, selected),
+                child: const Text('关联'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (profileId == null) return;
+      await widget.api.put(
+        '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+        {'llmProfileId': profileId},
+      );
+      widget.character['llmProfileId'] = profileId;
+      widget.character['llmProfileName'] = profiles.firstWhere(
+        (profile) => profile['id']?.toString() == profileId,
+      )['name'];
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('LLM API 配置已关联。')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
+  Future<void> _editVoice() async {
+    try {
+      final current = await widget.api.get(
+        '/characters/${Uri.encodeComponent(widget.character['id'].toString())}/voice',
+      );
+      if (!mounted) return;
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (_) => _CharacterVoiceDialog(
+          api: widget.api,
+          character: widget.character,
+          settings: current,
+        ),
+      );
+      if (mounted && saved == true) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('该数字人的语音设置已保存。')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
   Future<void> _edit([Map<String, dynamic>? memory]) async {
     final saved = await showDialog<bool>(
       context: context,
@@ -965,6 +1065,22 @@ class _MemoriesPageState extends State<_MemoriesPage> {
             ),
           ),
         ),
+        ListTile(
+          leading: const Icon(Icons.cloud_outlined),
+          title: const Text('LLM API 配置'),
+          subtitle: Text(
+            widget.character['llmProfileName']?.toString() ?? '未关联，可稍后设置',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _associateLlmProfile,
+        ),
+        ListTile(
+          leading: const Icon(Icons.record_voice_over_outlined),
+          title: const Text('语音语言与音色'),
+          subtitle: const Text('单独配置该数字人的 TTS 语言、音色和风格'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _editVoice,
+        ),
         if (_error != null)
           MaterialBanner(
             content: Text(_error!),
@@ -1006,6 +1122,179 @@ class _MemoriesPageState extends State<_MemoriesPage> {
         ),
       ],
     ),
+  );
+}
+
+class _CharacterVoiceDialog extends StatefulWidget {
+  const _CharacterVoiceDialog({
+    required this.api,
+    required this.character,
+    required this.settings,
+  });
+
+  final YaojingServerApi api;
+  final Map<String, dynamic> character;
+  final Map<String, dynamic> settings;
+
+  @override
+  State<_CharacterVoiceDialog> createState() => _CharacterVoiceDialogState();
+}
+
+class _CharacterVoiceDialogState extends State<_CharacterVoiceDialog> {
+  late final _description = TextEditingController(
+    text: widget.settings['description']?.toString() ?? '',
+  );
+  late String _model = widget.settings['model']?.toString() ?? 'mimo-v2.5-tts';
+  late String _voice = widget.settings['voice']?.toString() ?? 'mimo_default';
+  late String _language = widget.settings['language']?.toString() ?? 'Chinese';
+  late String _format = widget.settings['format']?.toString() ?? 'wav';
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.api.put(
+        '/characters/${Uri.encodeComponent(widget.character['id'].toString())}/voice',
+        {
+          'model': _model,
+          if (_model == 'mimo-v2.5-tts') 'voice': _voice,
+          'language': _language,
+          'format': _format,
+          'description': _description.text.trim(),
+        },
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('${widget.character['name'] ?? '数字人'} · 语音设置'),
+    content: SizedBox(
+      width: 440,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _language,
+              decoration: const InputDecoration(labelText: 'TTS 语言'),
+              items: const ['Chinese', 'English', 'Japanese', 'Korean', 'auto']
+                  .map(
+                    (language) => DropdownMenuItem(
+                      value: language,
+                      child: Text(language),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _language = value!),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _model,
+              decoration: const InputDecoration(labelText: '语音模型'),
+              items: const [
+                DropdownMenuItem(
+                  value: 'mimo-v2.5-tts',
+                  child: Text('MiMo TTS'),
+                ),
+                DropdownMenuItem(
+                  value: 'mimo-v2.5-tts-voicedesign',
+                  child: Text('MiMo Voice Design'),
+                ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _model = value!),
+            ),
+            if (_model == 'mimo-v2.5-tts')
+              DropdownButtonFormField<String>(
+                initialValue: _voice,
+                decoration: const InputDecoration(labelText: '预设音色'),
+                items:
+                    const [
+                          'mimo_default',
+                          '冰糖',
+                          '茉莉',
+                          '苏打',
+                          '白桦',
+                          'Mia',
+                          'Chloe',
+                          'Milo',
+                          'Dean',
+                        ]
+                        .map(
+                          (voice) => DropdownMenuItem(
+                            value: voice,
+                            child: Text(voice),
+                          ),
+                        )
+                        .toList(),
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _voice = value!),
+              ),
+            DropdownButtonFormField<String>(
+              initialValue: _format,
+              decoration: const InputDecoration(labelText: '音频格式'),
+              items: const ['wav', 'mp3', 'pcm', 'pcm16']
+                  .map(
+                    (format) =>
+                        DropdownMenuItem(value: format, child: Text(format)),
+                  )
+                  .toList(),
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _format = value!),
+            ),
+            TextField(
+              controller: _description,
+              enabled: !_saving,
+              minLines: 2,
+              maxLines: 4,
+              decoration: InputDecoration(
+                labelText: _model == 'mimo-v2.5-tts-voicedesign'
+                    ? '音色描述（必填）'
+                    : '可选语音风格描述',
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? '保存中…' : '保存'),
+      ),
+    ],
   );
 }
 
@@ -1358,6 +1647,52 @@ class _SettingsPageState extends State<_SettingsPage> {
                                     children: _items(result['items'])
                                         .map(
                                           (model) => ListTile(
+                                            onTap: () async {
+                                              final selected = model['id']
+                                                  ?.toString();
+                                              if (selected == null ||
+                                                  selected.isEmpty) {
+                                                return;
+                                              }
+                                              try {
+                                                await widget.api.put(
+                                                  '/llm-api-profiles/${Uri.encodeComponent(profile['id'].toString())}',
+                                                  {
+                                                    'name': profile['name'],
+                                                    'baseUrl':
+                                                        profile['baseUrl'],
+                                                    'defaultModel': selected,
+                                                  },
+                                                );
+                                                if (!mounted ||
+                                                    !context.mounted) {
+                                                  return;
+                                                }
+                                                Navigator.pop(context);
+                                                ScaffoldMessenger.of(
+                                                  this.context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      '默认模型已更新：$selected',
+                                                    ),
+                                                  ),
+                                                );
+                                                await _load();
+                                              } catch (error) {
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(
+                                                    this.context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        error.toString(),
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+                                              }
+                                            },
                                             title: Text(
                                               model['id']?.toString() ?? '',
                                             ),
@@ -1388,6 +1723,16 @@ class _SettingsPageState extends State<_SettingsPage> {
                 ),
               ),
               const SizedBox(height: 20),
+              ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: const Text('关于妖精打架'),
+                subtitle: const Text('版本信息与 GitHub 更新'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const _AboutPage()),
+                ),
+              ),
+              const SizedBox(height: 20),
               OutlinedButton.icon(
                 onPressed: () async {
                   await widget.onLogout();
@@ -1397,6 +1742,128 @@ class _SettingsPageState extends State<_SettingsPage> {
               ),
             ],
           ),
+  );
+}
+
+class _AboutPage extends StatefulWidget {
+  const _AboutPage();
+
+  @override
+  State<_AboutPage> createState() => _AboutPageState();
+}
+
+class _AboutPageState extends State<_AboutPage> {
+  final _checker = YaojingReleaseChecker();
+  String _version = '…';
+  YaojingReleaseInfo? _release;
+  bool _checking = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLatest();
+  }
+
+  @override
+  void dispose() {
+    _checker.close();
+    super.dispose();
+  }
+
+  Future<void> _checkLatest() async {
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final package = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() => _version = package.version);
+      final release = await _checker.check(currentVersion: package.version);
+      if (mounted) setState(() => _release = release);
+    } catch (error) {
+      if (mounted) setState(() => _error = '无法检查 GitHub Release：$error');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _openDownload() async {
+    final url = _release?.downloadUrl;
+    if (url == null) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法打开下载页面。')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('关于'),
+      actions: [
+        IconButton(
+          tooltip: '检查更新',
+          onPressed: _checking ? null : _checkLatest,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const Icon(Icons.auto_awesome, size: 56),
+        const SizedBox(height: 12),
+        Text(
+          '妖精打架',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 8),
+        Center(child: Text('当前版本：$_version')),
+        const SizedBox(height: 20),
+        if (_checking) const Center(child: CircularProgressIndicator()),
+        if (_error != null) ...[
+          Text(_error!, textAlign: TextAlign.center),
+          Center(
+            child: TextButton(onPressed: _checkLatest, child: const Text('重试')),
+          ),
+        ],
+        if (!_checking && _error == null && _release != null) ...[
+          Center(
+            child: Text(
+              _release!.isNewer
+                  ? '发现新版本：${_release!.name} (${_release!.tagName})'
+                  : '已是最新版本 (${_release!.tagName})',
+              textAlign: TextAlign.center,
+            ),
+          ),
+          if (_release!.isNewer) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _openDownload,
+              icon: const Icon(Icons.download),
+              label: const Text('下载 / 更新'),
+            ),
+          ],
+          TextButton.icon(
+            onPressed: () => launchUrl(
+              Uri.parse(_release!.releaseUrl),
+              mode: LaunchMode.externalApplication,
+            ),
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('查看 GitHub Release'),
+          ),
+        ],
+      ],
+    ),
   );
 }
 
@@ -1543,12 +2010,6 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
             : 'https://latent.moe'),
   );
   final _apiKey = TextEditingController();
-  late final _description = TextEditingController(
-    text: widget.config['description']?.toString() ?? '',
-  );
-  late String _model = widget.config['model']?.toString() ?? 'mimo-v2.5-tts';
-  late String _voice = widget.config['voice']?.toString() ?? 'mimo_default';
-  late String _format = widget.config['format']?.toString() ?? 'wav';
   String? _error;
   bool get _latent => widget.config['provider'] == 'latent';
 
@@ -1556,7 +2017,6 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
   void dispose() {
     _baseUrl.dispose();
     _apiKey.dispose();
-    _description.dispose();
     super.dispose();
   }
 
@@ -1565,12 +2025,6 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
     Navigator.pop(context, {
       'baseUrl': _baseUrl.text.trim(),
       if (_apiKey.text.trim().isNotEmpty) 'apiKey': _apiKey.text.trim(),
-      if (!_latent) ...{
-        'model': _model,
-        if (_model == 'mimo-v2.5-tts') 'voice': _voice,
-        'format': _format,
-        'description': _description.text.trim(),
-      },
     });
   }
 
@@ -1604,72 +2058,6 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
                       : '请填写服务商密钥',
                 ),
               ),
-              if (!_latent) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _model,
-                  decoration: const InputDecoration(labelText: '语音模型'),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'mimo-v2.5-tts',
-                      child: Text('MiMo TTS'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'mimo-v2.5-tts-voicedesign',
-                      child: Text('MiMo Voice Design'),
-                    ),
-                  ],
-                  onChanged: (value) => setState(() => _model = value!),
-                ),
-                if (_model == 'mimo-v2.5-tts')
-                  DropdownButtonFormField<String>(
-                    initialValue: _voice,
-                    decoration: const InputDecoration(labelText: '预设音色'),
-                    items:
-                        const [
-                              'mimo_default',
-                              '冰糖',
-                              '茉莉',
-                              '苏打',
-                              '白桦',
-                              'Mia',
-                              'Chloe',
-                              'Milo',
-                              'Dean',
-                            ]
-                            .map(
-                              (voice) => DropdownMenuItem(
-                                value: voice,
-                                child: Text(voice),
-                              ),
-                            )
-                            .toList(),
-                    onChanged: (value) => setState(() => _voice = value!),
-                  ),
-                DropdownButtonFormField<String>(
-                  initialValue: _format,
-                  decoration: const InputDecoration(labelText: '音频格式'),
-                  items: const ['wav', 'mp3', 'pcm', 'pcm16']
-                      .map(
-                        (format) => DropdownMenuItem(
-                          value: format,
-                          child: Text(format),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) => setState(() => _format = value!),
-                ),
-                TextField(
-                  controller: _description,
-                  minLines: 2,
-                  maxLines: 4,
-                  decoration: InputDecoration(
-                    labelText: _model == 'mimo-v2.5-tts-voicedesign'
-                        ? '音色描述（必填）'
-                        : '可选语音风格描述',
-                  ),
-                ),
-              ],
               if (_error != null)
                 Text(
                   _error!,
@@ -1699,6 +2087,7 @@ class _StatsPage extends StatefulWidget {
 
 class _StatsPageState extends State<_StatsPage> {
   Map<String, dynamic> _stats = {};
+  List<Map<String, dynamic>> _characterStats = [];
   bool _loading = true;
   String? _error;
   @override
@@ -1709,10 +2098,23 @@ class _StatsPageState extends State<_StatsPage> {
 
   Future<void> _load() async {
     try {
-      final result = await widget.api.get('/stats');
+      final values = await Future.wait([
+        widget.api.get('/stats'),
+        widget.api.get('/characters'),
+      ]);
+      final characters = _items(values[1]['items']);
+      final perCharacter = await Future.wait(
+        characters.map((character) async {
+          final stats = await widget.api.get(
+            '/stats?characterId=${Uri.encodeComponent(character['id'].toString())}',
+          );
+          return {'character': character, ...stats};
+        }),
+      );
       if (mounted) {
         setState(() {
-          _stats = result;
+          _stats = values[0];
+          _characterStats = perCharacter;
           _error = null;
         });
       }
@@ -1749,6 +2151,7 @@ class _StatsPageState extends State<_StatsPage> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   Wrap(
+                    alignment: WrapAlignment.center,
                     spacing: 10,
                     runSpacing: 10,
                     children: [
@@ -1774,6 +2177,58 @@ class _StatsPageState extends State<_StatsPage> {
                       ),
                     ],
                   ),
+                  if (_characterStats.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      '按数字人统计',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    for (final entry in _characterStats)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entry['character']?['name']?.toString() ??
+                                    '未命名数字人',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  _StatCard(
+                                    title: '对话轮次',
+                                    value: '${entry['dialogueRounds'] ?? 0}',
+                                    icon: Icons.chat,
+                                  ),
+                                  _StatCard(
+                                    title: '生图次数',
+                                    value: '${entry['imageRequests'] ?? 0}',
+                                    icon: Icons.image,
+                                  ),
+                                  _StatCard(
+                                    title: 'Token 消耗',
+                                    value: '${entry['totalTokens'] ?? 0}',
+                                    icon: Icons.data_usage,
+                                  ),
+                                  _StatCard(
+                                    title: 'API 请求',
+                                    value: '${entry['apiRequests'] ?? 0}',
+                                    icon: Icons.swap_horiz,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 20),
                   Text(
                     '每日对话轮次',
@@ -1825,7 +2280,7 @@ class _StatCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Icon(icon, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 8),

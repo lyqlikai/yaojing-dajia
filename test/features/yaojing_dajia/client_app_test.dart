@@ -1508,6 +1508,258 @@ void main() {
     );
   });
 
+  testWidgets('character can be saved before configuring an LLM', (
+    tester,
+  ) async {
+    _storedSession();
+    Map<String, dynamic>? saved;
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        if (request.url.path == '/api/v1/characters' &&
+            request.method == 'POST') {
+          saved = jsonDecode(request.body) as Map<String, dynamic>;
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await tester.pumpWidget(YaojingDajiaApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数字人').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.person_add_alt_1));
+    await tester.pumpAndSettle();
+    expect(find.text('新建数字人'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '名称'), 'Draft fairy');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(saved?['name'], 'Draft fairy');
+    expect(saved?['llmProfileId'], isNull);
+  });
+
+  testWidgets(
+    'LLM profile model chooser fetches models and updates default selection',
+    (tester) async {
+      _storedSession();
+      final savedProfile = {
+        'id': 'profile-1',
+        'name': 'Primary',
+        'baseUrl': 'https://api.example.com/v1',
+        'defaultModel': 'old',
+        'hasApiKey': true,
+      };
+      final requests = <http.Request>[];
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          requests.add(request);
+          if (request.url.path == '/api/v1/llm-api-profiles' &&
+              request.method == 'GET') {
+            return _json({
+              'items': [savedProfile],
+            });
+          }
+          if (request.url.path.endsWith('/models')) {
+            return _json({
+              'items': [
+                {'id': 'new-model'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v1/llm-api-profiles/profile-1' &&
+              request.method == 'PUT') {
+            return _json({
+              ...savedProfile,
+              'defaultModel': (jsonDecode(request.body) as Map)['defaultModel'],
+            });
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('获取模型列表'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('new-model'));
+      await tester.pumpAndSettle();
+      expect(
+        requests.any((request) => request.url.path.endsWith('/models')),
+        isTrue,
+      );
+      final update = requests.lastWhere((request) => request.method == 'PUT');
+      expect((jsonDecode(update.body) as Map)['defaultModel'], 'new-model');
+    },
+  );
+
+  testWidgets('statistics are centered and include each digital human', (
+    tester,
+  ) async {
+    _storedSession();
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        if (request.url.path == '/api/v1/characters') {
+          return _json({
+            'items': [
+              {'id': 'fairy', 'name': 'Fairy'},
+            ],
+          });
+        }
+        if (request.url.path == '/api/v1/stats') {
+          return _json(
+            request.url.queryParameters.containsKey('characterId')
+                ? {
+                    'dialogueRounds': 7,
+                    'imageRequests': 2,
+                    'totalTokens': 99,
+                    'apiRequests': 9,
+                    'daily': [],
+                  }
+                : {
+                    'dialogueRounds': 12,
+                    'imageRequests': 3,
+                    'totalTokens': 120,
+                    'apiRequests': 14,
+                    'daily': [],
+                  },
+          );
+        }
+        return _json(_payload(request));
+      }),
+    );
+    await tester.pumpWidget(YaojingDajiaApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('统计').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Fairy'), findsOneWidget);
+    expect(find.text('99'), findsOneWidget);
+    final totalStat = tester.widget<Column>(
+      find.ancestor(of: find.text('12'), matching: find.byType(Column)).first,
+    );
+    expect(totalStat.crossAxisAlignment, CrossAxisAlignment.center);
+    final wraps = tester.widgetList<Wrap>(find.byType(Wrap));
+    expect(wraps.any((wrap) => wrap.alignment == WrapAlignment.center), isTrue);
+  });
+
+  testWidgets(
+    'per-character voice dialog saves TTS language and voice to character settings',
+    (tester) async {
+      _storedSession();
+      Map<String, dynamic>? savedVoice;
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/v1/characters') {
+            return _json({
+              'items': [
+                {'id': 'fairy', 'name': 'Fairy', 'memoryEnabled': true},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v1/llm-api-profiles') {
+            return _json({'items': []});
+          }
+          if (request.url.path == '/api/v1/characters/fairy/memories') {
+            return _json({'items': []});
+          }
+          if (request.url.path == '/api/v1/conversations') {
+            return _json({
+              'items': [_conversation],
+            });
+          }
+          if (request.url.path == '/api/v1/characters/fairy/voice' &&
+              request.method == 'GET') {
+            return _json({});
+          }
+          if (request.url.path == '/api/v1/characters/fairy/voice' &&
+              request.method == 'PUT') {
+            savedVoice = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json(savedVoice!);
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fairy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('语音语言与音色'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chinese'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('English').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('mimo_default'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mia').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(savedVoice?['language'], 'English');
+      expect(savedVoice?['voice'], 'Mia');
+    },
+  );
+
+  testWidgets(
+    'a saved unconfigured digital human can be linked to a profile later',
+    (tester) async {
+      _storedSession();
+      Map<String, dynamic>? savedCharacter;
+      final profile = {'id': 'profile-1', 'name': 'Primary'};
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/v1/characters' &&
+              request.method == 'GET') {
+            return _json({
+              'items': [
+                {
+                  'id': 'fairy',
+                  'name': 'Fairy',
+                  'memoryEnabled': true,
+                  'llmProfileId': null,
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/api/v1/llm-api-profiles') {
+            return _json({
+              'items': [profile],
+            });
+          }
+          if (request.url.path == '/api/v1/characters/fairy/memories') {
+            return _json({'items': []});
+          }
+          if (request.url.path == '/api/v1/conversations') {
+            return _json({
+              'items': [_conversation],
+            });
+          }
+          if (request.url.path == '/api/v1/characters/fairy' &&
+              request.method == 'PUT') {
+            savedCharacter = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json({
+              'id': 'fairy',
+              'name': 'Fairy',
+              'llmProfileId': savedCharacter!['llmProfileId'],
+            });
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fairy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('LLM API 配置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关联'));
+      await tester.pumpAndSettle();
+      expect(savedCharacter?['llmProfileId'], 'profile-1');
+    },
+  );
+
   testWidgets('editing server invalidates the previous setup status', (
     tester,
   ) async {

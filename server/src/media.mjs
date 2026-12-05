@@ -15,17 +15,18 @@ import { encryptSecret, decryptSecret } from './security.mjs';
 const now = () => new Date().toISOString();
 const defaults = {
   latent: { baseUrl: 'https://latent.moe' },
-  mimo: { baseUrl: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2.5-tts', voice: 'mimo_default', format: 'wav', description: '' },
+  mimo: { baseUrl: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2.5-tts', voice: 'mimo_default', language: 'Chinese', format: 'wav', description: '' },
 };
 const bad = (code, statusCode = 400) => Object.assign(new Error(code), { statusCode, mediaCode: code });
 
 const voices = ['mimo_default', '冰糖', '茉莉', '苏打', '白桦', 'Mia', 'Chloe', 'Milo', 'Dean'];
-const voiceKeys = ['model', 'voice', 'description', 'format'];
+const voiceKeys = ['model', 'voice', 'language', 'description', 'format'];
 function objectKeys(input, allowed) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some((key) => !allowed.includes(key))) throw bad('invalid_media_settings');
 }
 function normalizeVoice(input, explicitVoice = false) {
   if (!['mimo-v2.5-tts', 'mimo-v2.5-tts-voicedesign'].includes(input.model) || !['wav', 'mp3', 'pcm', 'pcm16'].includes(input.format)) throw bad('unsupported_voice_settings');
+  if (!['Chinese', 'English', 'Japanese', 'Korean', 'auto'].includes(input.language)) throw bad('unsupported_voice_language');
   if (typeof input.description !== 'string' || input.description.length > 4000) throw bad('invalid_voice_description');
   const out = Object.fromEntries(voiceKeys.map((key) => [key, input[key]]));
   if (input.model === 'mimo-v2.5-tts-voicedesign') {
@@ -213,7 +214,7 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
   app.put('/api/v1/characters/:id/voice', async (request) => {
     if (!characterExists(request.params.id)) throw bad('unknown_character', 404);
     objectKeys(request.body, voiceKeys);
-    const config = readConfig(request.user.user_id, 'mimo') ?? defaults.mimo;
+    const config = { ...defaults.mimo, ...(readConfig(request.user.user_id, 'mimo') ?? {}) };
     normalizeVoice({ ...config, ...request.body }, Object.hasOwn(request.body, 'voice'));
     db.prepare(`INSERT INTO media_character_voices(owner_id,character_id,settings_json) VALUES(?,?,?)
       ON CONFLICT(owner_id,character_id) DO UPDATE SET settings_json=excluded.settings_json`)
@@ -259,7 +260,16 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     if (!config) throw bad('media_provider_not_configured', 409);
     if (kind === 'tts') {
       const override = characterId ? voiceOverride(owner, characterId) : {};
-      config = { baseUrl: config.baseUrl, apiKey: config.apiKey, ...normalizeVoice({ ...config, ...override }, Object.hasOwn(override, 'voice')) };
+      config = {
+        ...defaults.mimo,
+        ...config,
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+        ...normalizeVoice(
+          { ...defaults.mimo, ...config, ...override },
+          Object.hasOwn(override, 'voice'),
+        ),
+      };
     }
     const id = randomUUID(); const timestamp = now(); const at = Date.now();
     const cacheKey = kind === 'tts' ? digest(JSON.stringify({ owner, characterId, payload, config })) : null;
@@ -403,7 +413,11 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
           phase = 'submit';
           update(job.id, 'submitting');
           const messages = [];
-          if (config.description) messages.push({ role: 'user', content: config.description });
+          const instructions = [
+            config.language !== 'auto' ? `Speak in ${config.language}.` : '',
+            config.description,
+          ].filter(Boolean).join(' ');
+          if (instructions) messages.push({ role: 'user', content: instructions });
           messages.push({ role: 'assistant', content: JSON.parse(job.payload_json).text });
           const audio = { format: config.format };
           if (config.model === 'mimo-v2.5-tts') audio.voice = config.voice;

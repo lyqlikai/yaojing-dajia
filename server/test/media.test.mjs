@@ -104,7 +104,7 @@ test('MiMo uses assistant text and character voice settings, caches audio and re
   } });
   await call('PUT', '/media-configs/mimo', { apiKey: 'fake-mimo-key' });
   const character = (await call('POST', '/characters', { name: 'Fairy' })).json();
-  const voice = await call('PUT', `/characters/${character.id}/voice`, { voice: 'Mia', description: 'Soft and calm' });
+  const voice = await call('PUT', `/characters/${character.id}/voice`, { voice: 'Mia', language: 'English', description: 'Soft and calm' });
   assert.equal(voice.statusCode, 200);
   const first = await call('POST', '/media-tasks/tts', { text: 'Hello', characterId: character.id }, { 'idempotency-key': 'tts-1' });
   assert.equal(first.statusCode, 202);
@@ -113,7 +113,7 @@ test('MiMo uses assistant text and character voice settings, caches audio and re
   assert.equal(result.status, 'succeeded');
   assert.equal(calls[0].url, 'https://api.xiaomimimo.com/v1/chat/completions');
   assert.equal(calls[0].options.headers['api-key'], 'fake-mimo-key');
-  assert.deepEqual(JSON.parse(calls[0].options.body), { model: 'mimo-v2.5-tts', stream: false, messages: [{ role: 'user', content: 'Soft and calm' }, { role: 'assistant', content: 'Hello' }], audio: { format: 'wav', voice: 'Mia' } });
+  assert.deepEqual(JSON.parse(calls[0].options.body), { model: 'mimo-v2.5-tts', stream: false, messages: [{ role: 'user', content: 'Speak in English. Soft and calm' }, { role: 'assistant', content: 'Hello' }], audio: { format: 'wav', voice: 'Mia' } });
   const cached = await call('POST', '/media-tasks/tts', { text: 'Hello', characterId: character.id }, { 'idempotency-key': 'tts-2' });
   assert.equal(cached.json().status, 'succeeded');
   assert.equal(cached.json().assetId, result.assetId);
@@ -275,7 +275,7 @@ test('voice design sends only supported audio fields and rejects an explicit pre
   await app.media.runOnce();
   assert.equal((await call('GET', `/media-tasks/${task.json().id}`)).json().status, 'succeeded');
   assert.deepEqual(body.audio, { format: 'wav' });
-  assert.deepEqual(body.messages, [{ role: 'user', content: 'A warm voice' }, { role: 'assistant', content: 'Hello' }]);
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'Speak in Chinese. A warm voice' }, { role: 'assistant', content: 'Hello' }]);
 });
 
 test('bounded but realistically sized MiMo base64 audio decodes without regex stack exhaustion', async (t) => {
