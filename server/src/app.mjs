@@ -272,10 +272,13 @@ export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fe
     return safeCharacter(row, row.llm_profile_id ? findProfile(row.llm_profile_id) : null);
   };
   registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter, findProfile, assertHost: url => assertPublicLlmHost(url, lookupFn) });
+  const validAvatar = (value, owner) => !value || (/^\/api\/v1\/character-avatars\/[a-f0-9-]{36}$/.test(value) &&
+    Boolean(db.prepare('SELECT id FROM character_avatars WHERE id=? AND owner_id=?').get(value.split('/').at(-1), owner)));
   app.get('/api/v1/characters', async () => ({ items: db.prepare('SELECT * FROM characters ORDER BY name COLLATE NOCASE').all().map((row) => getCharacter(row.id)) }));
   app.post('/api/v1/characters', async (request, reply) => {
     let character;
     try { character = normalizeCharacter(request.body ?? {}); } catch (error) { return reply.code(400).send({ error: 'invalid_character', message: error.message }); }
+    if (!validAvatar(character.avatarUrl, request.user.user_id)) return reply.code(400).send({ error: 'invalid_avatar' });
     if (character.llmProfileId && !findProfile(character.llmProfileId)) return reply.code(400).send({ error: 'unknown_llm_profile' });
     const id = randomBytes(16).toString('hex'); const timestamp = now();
     db.prepare(`INSERT INTO characters(id,name,avatar_url,description,system_prompt,user_relationship,relationships_json,speaking_preferences,location,timezone,appearance,llm_profile_id,model_override,generation_json,context_limit,memory_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -286,6 +289,7 @@ export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fe
     const old = getCharacter(request.params.id); if (!old) return reply.code(404).send({ error: 'not_found' });
     let c;
     try { c = normalizeCharacter(request.body ?? {}, old); } catch (error) { return reply.code(400).send({ error: 'invalid_character', message: error.message }); }
+    if (Object.hasOwn(request.body ?? {}, 'avatarUrl') && !validAvatar(c.avatarUrl, request.user.user_id)) return reply.code(400).send({ error: 'invalid_avatar' });
     if (c.llmProfileId && !findProfile(c.llmProfileId)) return reply.code(400).send({ error: 'unknown_llm_profile' });
     db.prepare(`UPDATE characters SET name=?,avatar_url=?,description=?,system_prompt=?,user_relationship=?,relationships_json=?,speaking_preferences=?,location=?,timezone=?,appearance=?,llm_profile_id=?,model_override=?,generation_json=?,context_limit=?,memory_enabled=?,updated_at=? WHERE id=?`)
       .run(c.name,c.avatarUrl,c.description,c.systemPrompt,c.userRelationship,JSON.stringify(c.relationships),c.speakingPreferences,c.location,c.timezone,c.appearance,c.llmProfileId,c.modelOverride,JSON.stringify(c.generation),c.contextLimit,c.memoryEnabled?1:0,now(),request.params.id);
@@ -368,8 +372,12 @@ export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fe
   app.get('/api/v1/conversations/:id/messages', async (request, reply) => {
     const conversation = db.prepare('SELECT * FROM conversations WHERE id=?').get(request.params.id);
     if (!conversation) return reply.code(404).send({ error: 'not_found' });
-    const rows = db.prepare(`SELECT m.*,c.name AS character_name FROM messages m LEFT JOIN characters c ON c.id=m.character_id WHERE m.conversation_id=? ORDER BY m.sequence`).all(conversation.id);
-    return { items: rows.map((m) => ({ id:m.id, sequence:m.sequence, role:m.role, characterId:m.character_id, characterName:m.character_name, content:m.content, createdAt:m.created_at, usage:JSON.parse(m.usage_json) })) };
+    const rows = db.prepare(`SELECT m.*,c.name AS character_name,mm.asset_id FROM messages m
+      LEFT JOIN characters c ON c.id=m.character_id
+      LEFT JOIN media_messages mm ON mm.message_id=m.id AND mm.owner_id=?
+      WHERE m.conversation_id=? ORDER BY m.sequence`).all(request.user.user_id, conversation.id);
+    return { items: rows.map((m) => ({ id:m.id, sequence:m.sequence, role:m.role, characterId:m.character_id, characterName:m.character_name, content:m.content, createdAt:m.created_at, usage:JSON.parse(m.usage_json),
+      ...(m.asset_id ? { assetId: m.asset_id, mediaUrl: `/api/v1/media/${m.asset_id}` } : {}) })) };
   });
   app.post('/api/v1/conversations/:id/messages', async (request, reply) => {
     const conversation = db.prepare('SELECT * FROM conversations WHERE id=?').get(request.params.id);

@@ -16,6 +16,24 @@ void main() {
         );
   });
 
+  test('private bytes reject redirects without forwarding a session', () async {
+    final api = YaojingServerApi(
+      client: MockClient((request) async {
+        expect(request.followRedirects, isFalse);
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'https://other.example'},
+        );
+      }),
+    );
+    addTearDown(api.close);
+    await api.setServerUrl('https://example.com');
+    await expectLater(
+      api.getBytes('/media/test'),
+      throwsA(isA<YaojingApiException>()),
+    );
+  });
   test(
     'server errors with HTML retain HTTP status instead of JSON parse errors',
     () async {

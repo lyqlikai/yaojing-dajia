@@ -120,6 +120,7 @@ class YaojingServerApi {
       await _client
           .send(
             http.Request('GET', _uri(path))
+              ..followRedirects = false
               ..headers.addAll({
                 'accept': '*/*',
                 if (_token != null) 'authorization': 'Bearer $_token',

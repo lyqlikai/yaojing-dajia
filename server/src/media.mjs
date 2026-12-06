@@ -169,6 +169,40 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
   const ephemeral = dbPath === ':memory:';
   const mediaDir = ephemeral ? mkdtempSync(join(tmpdir(), 'yaojing-media-')) : join(dirname(dbPath), 'media');
   mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
+  db.exec(`CREATE TABLE IF NOT EXISTS character_avatars (
+    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id),
+    mime TEXT NOT NULL, byte_length INTEGER NOT NULL, created_at TEXT NOT NULL
+  )`);
+  app.post('/api/v1/character-avatars', { bodyLimit: 7 * 1024 * 1024 }, async (request, reply) => {
+    objectKeys(request.body, ['data']);
+    const data = request.body.data;
+    // Avoid a repeated-group regex here: multi-megabyte base64 can exhaust
+    // the regexp stack even while remaining inside the request size limit.
+    if (typeof data !== 'string' || !data.length || data.length > 6990508 || /[^A-Za-z0-9+/=]/.test(data)) throw bad('invalid_avatar', 400);
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.toString('base64') !== data) throw bad('invalid_avatar', 400);
+    if (bytes.length > 5 * 1024 * 1024) throw bad('avatar_too_large', 413);
+    let mime;
+    try { mime = imageMime(bytes); } catch { throw bad('invalid_avatar', 400); }
+    const id = randomUUID();
+    writeFileSync(join(mediaDir, id), bytes, { flag: 'wx', mode: 0o600 });
+    try {
+      db.prepare('INSERT INTO character_avatars(id,owner_id,mime,byte_length,created_at) VALUES(?,?,?,?,?)').run(id, request.user.user_id, mime, bytes.length, now());
+    } catch (error) { rmSync(join(mediaDir, id), { force: true }); throw error; }
+    return reply.code(201).send({ avatarUrl: `/api/v1/character-avatars/${id}` });
+  });
+  app.get('/api/v1/character-avatars/:id', async (request, reply) => {
+    const row = db.prepare('SELECT * FROM character_avatars WHERE id=? AND owner_id=?').get(request.params.id, request.user.user_id);
+    if (!row || !uuid(row.id)) throw bad('avatar_not_found', 404);
+    let fd;
+    try {
+      fd = openSync(join(mediaDir, row.id), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size !== row.byte_length || stat.size > 5 * 1024 * 1024) throw bad('avatar_not_found', 404);
+      return reply.header('cache-control', 'private, no-store').header('x-content-type-options', 'nosniff').header('content-security-policy', "default-src 'none'; sandbox").type(row.mime).send(readFileSync(fd));
+    } catch { throw bad('avatar_not_found', 404); }
+    finally { if (fd !== undefined) closeSync(fd); }
+  });
   const readConfig = (owner, provider) => {
     const row = db.prepare('SELECT * FROM media_configs WHERE owner_id=? AND provider=?').get(owner, provider);
     return row ? JSON.parse(decryptSecret(row.encrypted_settings, masterKey)) : null;
@@ -195,6 +229,32 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     return publicConfig(provider, config);
   });
 
+  db.exec(`CREATE TABLE IF NOT EXISTS media_messages (
+    task_id TEXT PRIMARY KEY REFERENCES media_tasks(id),
+    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL REFERENCES users(id), asset_id TEXT NOT NULL REFERENCES media_assets(id)
+  )`);
+  app.post('/api/v1/conversations/:id/images', async (request, reply) => {
+    objectKeys(request.body, ['taskId']);
+    if (!uuid(request.body.taskId)) throw bad('invalid_image_task');
+    if (!db.prepare('SELECT id FROM conversations WHERE id=?').get(request.params.id)) throw bad('conversation_not_found', 404);
+    const task = db.prepare(`SELECT t.*,a.mime FROM media_tasks t JOIN media_assets a ON a.id=t.asset_id AND a.owner_id=t.owner_id
+      WHERE t.id=? AND t.owner_id=?`).get(request.body.taskId, request.user.user_id);
+    if (!task || task.kind !== 'image' || task.status !== 'succeeded' || !task.mime.startsWith('image/') || !task.character_id) throw bad('invalid_image_task');
+    const existing = db.prepare('SELECT m.* FROM media_messages mm JOIN messages m ON m.id=mm.message_id WHERE mm.task_id=?').get(task.id);
+    if (existing && existing.conversation_id !== request.params.id) throw bad('image_already_published', 409);
+    if (!db.prepare('SELECT 1 FROM conversation_members WHERE conversation_id=? AND character_id=?').get(request.params.id, task.character_id)) throw bad('character_not_in_conversation', 409);
+    if (existing) return { id: existing.id, characterId: existing.character_id };
+    const id = randomUUID(); const timestamp = now();
+    db.transaction(() => {
+      const seq = db.prepare('SELECT COALESCE(MAX(sequence),0)+1 AS n FROM messages WHERE conversation_id=?').get(request.params.id).n;
+      db.prepare('INSERT INTO messages(id,conversation_id,sequence,role,character_id,content,created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(id, request.params.id, seq, 'assistant', task.character_id, JSON.parse(task.payload_json).prompt ?? '', timestamp);
+      db.prepare('INSERT INTO media_messages VALUES(?,?,?,?)').run(task.id, id, request.user.user_id, task.asset_id);
+      db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(timestamp, request.params.id);
+    })();
+    return reply.code(201).send({ id, characterId: task.character_id });
+  });
   const findTask = (owner, id) => db.prepare('SELECT * FROM media_tasks WHERE owner_id=? AND id=?').get(owner, id);
   const serializeTask = (row) => ({ id: row.id, kind: row.kind, characterId: row.character_id, status: row.status, error: row.error, pollCount: row.poll_count, assetId: row.asset_id, mediaUrl: row.asset_id ? `/api/v1/media/${row.asset_id}` : null, createdAt: row.created_at, updatedAt: row.updated_at });
   app.get('/api/v1/media-tasks/:id', async (request) => {
@@ -203,6 +263,32 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     return serializeTask(row);
   });
   const characterExists = (id) => typeof id === 'string' && Boolean(db.prepare('SELECT id FROM characters WHERE id=?').get(id));
+  // Read through durable tasks, including images created before albums existed.
+  // Untagged legacy tasks cannot safely be attributed to an arbitrary character.
+  db.exec(`CREATE INDEX IF NOT EXISTS media_tasks_character_album ON media_tasks(owner_id,character_id,kind,status,asset_id);
+    CREATE INDEX IF NOT EXISTS media_assets_album_order ON media_assets(owner_id,created_at DESC,id DESC);`);
+  app.get('/api/v1/characters/:id/album', async (request) => {
+    if (!characterExists(request.params.id)) throw bad('unknown_character', 404);
+    const limit = Number(request.query.limit ?? 30);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw bad('invalid_album_limit');
+    let cursor = null;
+    if (request.query.cursor) {
+      try {
+        cursor = JSON.parse(Buffer.from(request.query.cursor, 'base64url').toString());
+        if (!Array.isArray(cursor) || cursor.length !== 2 || typeof cursor[0] !== 'string' || !uuid(cursor[1])) throw Error();
+      } catch { throw bad('invalid_album_cursor'); }
+    }
+    const rows = db.prepare(`SELECT a.id, a.mime, a.created_at FROM media_assets a
+      WHERE a.owner_id=? AND a.mime LIKE 'image/%' AND EXISTS (
+        SELECT 1 FROM media_tasks t WHERE t.owner_id=a.owner_id AND t.asset_id=a.id
+          AND t.character_id=? AND t.kind='image' AND t.status='succeeded'
+      ) AND (? IS NULL OR a.created_at<? OR (a.created_at=? AND a.id<?))
+      ORDER BY a.created_at DESC,a.id DESC LIMIT ?`).all(request.user.user_id, request.params.id,
+        cursor?.[0] ?? null, cursor?.[0] ?? null, cursor?.[0] ?? null, cursor?.[1] ?? null, limit + 1);
+    const items = rows.slice(0, limit).map(row => ({ assetId: row.id, characterId: request.params.id, mediaUrl: `/api/v1/media/${row.id}`, mime: row.mime, createdAt: row.created_at }));
+    const last = items.at(-1);
+    return { items, nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last.createdAt, last.assetId])).toString('base64url') : null };
+  });
   const voiceOverride = (owner, id) => {
     const row = db.prepare('SELECT settings_json FROM media_character_voices WHERE owner_id=? AND character_id=?').get(owner, id);
     return row ? JSON.parse(row.settings_json) : {};

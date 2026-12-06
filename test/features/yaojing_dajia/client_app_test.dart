@@ -1023,18 +1023,40 @@ void main() {
     (tester) async {
       String? idempotencyKey;
       Map<String, dynamic>? imageInput;
+      bool published = false;
+      const imageUrl = '/api/v1/media/22222222-2222-4222-8222-222222222222';
       final api = YaojingServerApi(
         client: MockClient((request) async {
+          if (request.url.path == '/api/v1/conversations/chat-1/images') {
+            expect(jsonDecode(request.body), {'taskId': 'image-task'});
+            published = true;
+            return _json({'id': 'photo'}, 201);
+          }
+          if (request.url.path.endsWith('/messages')) {
+            return _json({
+              'items': published
+                  ? [
+                      {
+                        'id': 'photo',
+                        'role': 'assistant',
+                        'characterId': 'fairy',
+                        'content': 'a small fox',
+                        'mediaUrl': imageUrl,
+                      },
+                    ]
+                  : [],
+            });
+          }
           if (request.url.path.endsWith('/media-tasks/images')) {
             idempotencyKey = request.headers['idempotency-key'];
             imageInput = jsonDecode(request.body) as Map<String, dynamic>;
             return _json({
               'id': 'image-task',
               'status': 'succeeded',
-              'mediaUrl': '/api/v1/media/asset-1',
+              'mediaUrl': imageUrl,
             }, 202);
           }
-          if (request.url.path.endsWith('/media/asset-1')) {
+          if (request.url.path == imageUrl) {
             return http.Response.bytes(
               [137, 80, 78, 71],
               200,

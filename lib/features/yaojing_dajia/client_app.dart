@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -8,6 +7,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import 'character_media.dart';
 import 'release_checker.dart';
 import 'server_api.dart';
 
@@ -760,7 +760,8 @@ class _CharactersPageState extends State<_CharactersPage> {
       _profiles = _items(result['items']);
       final payload = await Navigator.of(context).push<Map<String, dynamic>>(
         MaterialPageRoute<Map<String, dynamic>>(
-          builder: (_) => _CharacterEditorPage(profiles: _profiles),
+          builder: (_) =>
+              _CharacterEditorPage(api: widget.api, profiles: _profiles),
         ),
       );
       if (payload == null || !mounted) return;
@@ -827,15 +828,9 @@ class _CharactersPageState extends State<_CharactersPage> {
                             horizontal: 16,
                             vertical: 8,
                           ),
-                          leading: CircleAvatar(
-                            radius: 25,
-                            backgroundColor: Theme.of(
-                              context,
-                            ).colorScheme.primaryContainer,
-                            child: Icon(
-                              Icons.face_outlined,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
+                          leading: CharacterAvatar(
+                            api: widget.api,
+                            url: character['avatarUrl'],
                           ),
                           title: Text(
                             character['name']?.toString() ?? '',
@@ -873,7 +868,9 @@ class _CharactersPageState extends State<_CharactersPage> {
 }
 
 class _CharacterEditorPage extends StatefulWidget {
-  const _CharacterEditorPage({required this.profiles});
+  const _CharacterEditorPage({required this.api, required this.profiles});
+
+  final YaojingServerApi api;
 
   final List<Map<String, dynamic>> profiles;
 
@@ -882,6 +879,8 @@ class _CharacterEditorPage extends StatefulWidget {
 }
 
 class _CharacterEditorPageState extends State<_CharacterEditorPage> {
+  String _avatarUrl = '';
+  bool _avatarUploading = false;
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _prompt = TextEditingController();
@@ -908,6 +907,7 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
     if (!_formKey.currentState!.validate()) return;
     Navigator.of(context).pop<Map<String, dynamic>>({
       'name': _name.text.trim(),
+      'avatarUrl': _avatarUrl,
       'systemPrompt': _prompt.text,
       'userRelationship': _relation.text,
       'speakingPreferences': _preferences.text,
@@ -1043,10 +1043,18 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              Icons.auto_awesome,
-                              size: 38,
-                              color: Theme.of(context).colorScheme.primary,
+                            SizedBox(
+                              width: 92,
+                              child: CharacterAvatarEditor(
+                                api: widget.api,
+                                url: _avatarUrl,
+                                compact: true,
+                                onBusyChanged: (busy) =>
+                                    setState(() => _avatarUploading = busy),
+                                onChanged: (url) async {
+                                  setState(() => _avatarUrl = url);
+                                },
+                              ),
                             ),
                             const SizedBox(width: 18),
                             Expanded(
@@ -1217,7 +1225,7 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
                 ),
                 const SizedBox(width: 10),
                 FilledButton.icon(
-                  onPressed: _save,
+                  onPressed: _avatarUploading ? null : _save,
                   icon: const Icon(Icons.check),
                   label: const Text('保存'),
                 ),
@@ -1479,6 +1487,18 @@ class _MemoriesPageState extends State<_MemoriesPage> {
     appBar: AppBar(
       title: Text('${widget.character['name']} · 记忆'),
       actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.photo_library_outlined),
+          label: const Text('相册'),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => CharacterAlbumPage(
+                api: widget.api,
+                character: widget.character,
+              ),
+            ),
+          ),
+        ),
         IconButton(
           tooltip: '新增记忆',
           onPressed: _loading || _busy ? null : _edit,
@@ -1502,7 +1522,25 @@ class _MemoriesPageState extends State<_MemoriesPage> {
         ListTile(
           dense: true,
           title: const Text('人设提示词'),
-          leading: const Icon(Icons.person_outline),
+          leading: SizedBox(
+            width: 92,
+            child: CharacterAvatarEditor(
+              api: widget.api,
+              compact: true,
+              url: widget.character['avatarUrl'],
+              onChanged: (url) async {
+                final result = await widget.api.put(
+                  '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+                  {'avatarUrl': url},
+                );
+                if (mounted) {
+                  setState(
+                    () => widget.character['avatarUrl'] = result['avatarUrl'],
+                  );
+                }
+              },
+            ),
+          ),
           onTap: () => showDialog<void>(
             context: context,
             builder: (context) => AlertDialog(
@@ -2929,6 +2967,7 @@ class _ChatPageState extends State<_ChatPage> {
   String? _speakerId;
   bool _sending = false;
   bool _mediaBusy = false;
+  String? _pendingImageTask;
   String _groupMode = 'manual';
   String _streaming = '';
   String? _error;
@@ -3029,18 +3068,36 @@ class _ChatPageState extends State<_ChatPage> {
       if (mediaUrl == null || !mediaUrl.startsWith('/api/v1/media/')) {
         throw StateError('图片任务没有返回有效的媒体地址。');
       }
-      final media = await widget.api.getBytes(
-        mediaUrl.replaceFirst('/api/v1', ''),
-      );
-      if (!mounted) return;
-      setState(
-        () => _messages.add({
-          'role': 'assistant',
-          'content': prompt.trim(),
-          'mediaBytes': media.bodyBytes,
-          'mediaMime': media.headers['content-type'] ?? 'image/png',
-        }),
-      );
+      _pendingImageTask = task['id'].toString();
+      await _publishImage();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _mediaBusy = false);
+    }
+  }
+
+  Future<void> _publishImage() async {
+    final taskId = _pendingImageTask;
+    if (taskId == null) return;
+    await widget.api.post(
+      '/conversations/${widget.conversation['id']}/images',
+      {'taskId': taskId},
+    );
+    if (!mounted) return;
+    if (!await _load()) throw StateError(_error ?? '图片已保存，无法刷新聊天。');
+    if (mounted) setState(() => _pendingImageTask = null);
+  }
+
+  Future<void> _retryImage() async {
+    if (_mediaBusy) return;
+    setState(() => _mediaBusy = true);
+    try {
+      await _publishImage();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -3361,14 +3418,30 @@ class _ChatPageState extends State<_ChatPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (message['mediaBytes'] is Uint8List)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.memory(
-                                message['mediaBytes'] as Uint8List,
+                          if (assistant)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: CharacterAvatar(
+                                api: widget.api,
+                                radius: 18,
+                                url: _members.firstWhere(
+                                  (m) =>
+                                      m['id'] ==
+                                      (streaming
+                                          ? _speakerId
+                                          : message['characterId']),
+                                  orElse: () => {},
+                                )['avatarUrl'],
+                              ),
+                            ),
+                          if (message['mediaUrl'] != null)
+                            SizedBox(
+                              width: 320,
+                              height: 260,
+                              child: CharacterImage(
+                                api: widget.api,
+                                url: message['mediaUrl'],
                                 fit: BoxFit.contain,
-                                errorBuilder: (_, __, ___) =>
-                                    const Text('图片无法显示。'),
                               ),
                             ),
                           if (assistant &&
@@ -3399,6 +3472,12 @@ class _ChatPageState extends State<_ChatPage> {
             },
           ),
         ),
+        if (_pendingImageTask != null)
+          TextButton.icon(
+            onPressed: _mediaBusy ? null : _retryImage,
+            icon: const Icon(Icons.refresh),
+            label: const Text('重试发送图片'),
+          ),
         if (_sending) const LinearProgressIndicator(minHeight: 2),
         SafeArea(
           top: false,
@@ -3408,7 +3487,9 @@ class _ChatPageState extends State<_ChatPage> {
               children: [
                 IconButton(
                   tooltip: '生成图片',
-                  onPressed: _mediaBusy || _sending ? null : _createImage,
+                  onPressed: _mediaBusy || _sending || _pendingImageTask != null
+                      ? null
+                      : _createImage,
                   icon: const Icon(Icons.image_outlined),
                 ),
                 Expanded(
