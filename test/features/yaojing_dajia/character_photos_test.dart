@@ -117,12 +117,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('生成图片'));
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       await tester.enterText(find.byType(TextField).last, 'a fairy');
+      await tester.pump();
       await tester.tap(find.text('生成'));
       await tester.pumpAndSettle();
       expect(find.text('Publish unavailable'), findsOneWidget);
+      expect(find.text('a fairy'), findsOneWidget);
       failPublish = false;
-      await tester.tap(find.text('重试发送图片'));
+      await tester.tap(find.text('生成'));
       await tester.pumpAndSettle();
       expect(generationCount, 1);
       expect(published, isTrue);

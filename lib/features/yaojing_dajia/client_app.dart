@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import 'character_media.dart';
+import 'configuration_page.dart';
+import 'configuration_editors.dart';
 import 'release_checker.dart';
 import 'server_api.dart';
 
@@ -110,30 +112,6 @@ class _EmptyStateCard extends StatelessWidget {
       ),
     ),
   );
-}
-
-// A dialog's pop future completes before its reverse animation unmounts fields.
-// Keep their controllers alive until the dialog subtree is actually disposed.
-class _DialogControllers extends StatefulWidget {
-  const _DialogControllers({required this.controllers, required this.child});
-  final List<TextEditingController> controllers;
-  final Widget child;
-
-  @override
-  State<_DialogControllers> createState() => _DialogControllersState();
-}
-
-class _DialogControllersState extends State<_DialogControllers> {
-  @override
-  void dispose() {
-    for (final controller in widget.controllers) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 class YaojingDajiaApp extends StatefulWidget {
@@ -546,51 +524,21 @@ class _ConversationsPageState extends State<_ConversationsPage> {
         _showMessage('先创建数字人并选择 LLM API 配置。');
         return;
       }
-      final selected = <String>{};
-      final ids = await showModalBottomSheet<List<String>>(
-        context: context,
-        isScrollControlled: true,
-        builder: (sheetContext) => StatefulBuilder(
-          builder: (context, setSheetState) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('选择聊天对象', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 12),
-                  ...characters.map(
-                    (character) => CheckboxListTile(
-                      value: selected.contains(character['id']),
-                      title: Text(character['name']?.toString() ?? '未命名数字人'),
-                      onChanged: (checked) => setSheetState(() {
-                        if (checked == true) {
-                          selected.add(character['id'].toString());
-                        } else {
-                          selected.remove(character['id']);
-                        }
-                      }),
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: selected.isEmpty
-                        ? null
-                        : () => Navigator.pop(sheetContext, selected.toList()),
-                    child: Text(
-                      selected.length > 1 ? '创建群聊（${selected.length}）' : '开始聊天',
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      final created = await Navigator.of(context).push<Map<String, dynamic>>(
+        MaterialPageRoute(
+          builder: (_) => SelectionConfigurationPage(
+            title: '选择聊天对象',
+            items: characters,
+            multiple: true,
+            saveLabel: '开始聊天 / 创建群聊',
+            onSave: (ids) => widget.api.post('/conversations', {
+              'type': ids.length == 1 ? 'private' : 'group',
+              'characterIds': ids.toList(),
+            }),
           ),
         ),
       );
-      if (ids == null || ids.isEmpty) return;
-      final created = await widget.api.post('/conversations', {
-        'type': ids.length == 1 ? 'private' : 'group',
-        'characterIds': ids,
-      });
+      if (!mounted || created == null) return;
       await _load();
       if (!mounted) return;
       await Navigator.of(context).push(
@@ -765,7 +713,6 @@ class _CharactersPageState extends State<_CharactersPage> {
         ),
       );
       if (payload == null || !mounted) return;
-      await widget.api.post('/characters', payload);
       await _load();
     } catch (error) {
       if (mounted) {
@@ -881,6 +828,8 @@ class _CharacterEditorPage extends StatefulWidget {
 class _CharacterEditorPageState extends State<_CharacterEditorPage> {
   String _avatarUrl = '';
   bool _avatarUploading = false;
+  bool _saving = false;
+  String? _saveError;
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _prompt = TextEditingController();
@@ -903,19 +852,32 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
     super.dispose();
   }
 
-  void _save() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.of(context).pop<Map<String, dynamic>>({
-      'name': _name.text.trim(),
-      'avatarUrl': _avatarUrl,
-      'systemPrompt': _prompt.text,
-      'userRelationship': _relation.text,
-      'speakingPreferences': _preferences.text,
-      'location': _location.text,
-      'appearance': _appearance.text,
-      'llmProfileId': _profileId,
-      'contextLimit': 128000,
+  Future<void> _save() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
     });
+    try {
+      final saved = await widget.api.post('/characters', {
+        'name': _name.text.trim(),
+        'avatarUrl': _avatarUrl,
+        'systemPrompt': _prompt.text,
+        'userRelationship': _relation.text,
+        'speakingPreferences': _preferences.text,
+        'location': _location.text,
+        'appearance': _appearance.text,
+        'llmProfileId': _profileId,
+        'contextLimit': 128000,
+      });
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(saved);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _saveError = e.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Widget _section({
@@ -1028,6 +990,14 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (_saveError != null)
+                        Text(
+                          _saveError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      if (_saving) const LinearProgressIndicator(),
                       Container(
                         padding: const EdgeInsets.all(24),
                         decoration: BoxDecoration(
@@ -1225,7 +1195,7 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
                 ),
                 const SizedBox(width: 10),
                 FilledButton.icon(
-                  onPressed: _avatarUploading ? null : _save,
+                  onPressed: _avatarUploading || _saving ? null : _save,
                   icon: const Icon(Icons.check),
                   label: const Text('保存'),
                 ),
@@ -1349,44 +1319,25 @@ class _MemoriesPageState extends State<_MemoriesPage> {
       if (!profiles.any((profile) => profile['id']?.toString() == selected)) {
         selected = profiles.first['id']?.toString();
       }
-      final profileId = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('关联 LLM API 配置'),
-            content: DropdownButtonFormField<String>(
-              initialValue: selected,
-              decoration: const InputDecoration(labelText: 'LLM API 配置'),
-              items: profiles
-                  .map(
-                    (profile) => DropdownMenuItem(
-                      value: profile['id']?.toString(),
-                      child: Text(profile['name']?.toString() ?? '未命名'),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) => setDialogState(() => selected = value),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: selected == null
-                    ? null
-                    : () => Navigator.pop(dialogContext, selected),
-                child: const Text('关联'),
-              ),
-            ],
+      final profileId = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => SelectionConfigurationPage(
+            title: '关联 LLM API 配置',
+            items: profiles,
+            initial: {if (selected != null) selected},
+            saveLabel: '关联',
+            onSave: (ids) async {
+              final id = ids.single;
+              await widget.api.put(
+                '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+                {'llmProfileId': id},
+              );
+              return id;
+            },
           ),
         ),
       );
-      if (profileId == null) return;
-      await widget.api.put(
-        '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
-        {'llmProfileId': profileId},
-      );
+      if (!mounted || profileId == null) return;
       widget.character['llmProfileId'] = profileId;
       widget.character['llmProfileName'] = profiles.firstWhere(
         (profile) => profile['id']?.toString() == profileId,
@@ -1412,12 +1363,13 @@ class _MemoriesPageState extends State<_MemoriesPage> {
         '/characters/${Uri.encodeComponent(widget.character['id'].toString())}/voice',
       );
       if (!mounted) return;
-      final saved = await showDialog<bool>(
-        context: context,
-        builder: (_) => _CharacterVoiceDialog(
-          api: widget.api,
-          character: widget.character,
-          settings: current,
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => _CharacterVoicePage(
+            api: widget.api,
+            character: widget.character,
+            settings: current,
+          ),
         ),
       );
       if (mounted && saved == true) {
@@ -1435,13 +1387,14 @@ class _MemoriesPageState extends State<_MemoriesPage> {
   }
 
   Future<void> _edit([Map<String, dynamic>? memory]) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _MemoryEditor(
-        api: widget.api,
-        path: _path,
-        conversations: _conversations,
-        memory: memory,
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _MemoryEditor(
+          api: widget.api,
+          path: _path,
+          conversations: _conversations,
+          memory: memory,
+        ),
       ),
     );
     if (mounted && saved == true) await _load();
@@ -1541,26 +1494,17 @@ class _MemoriesPageState extends State<_MemoriesPage> {
               },
             ),
           ),
-          onTap: () => showDialog<void>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('人设提示词'),
-              content: SingleChildScrollView(
-                child: Text(
-                  widget.character['systemPrompt']?.toString().isNotEmpty ==
-                          true
-                      ? widget.character['systemPrompt'].toString()
-                      : '尚未填写人设提示词。',
+          onTap: () async {
+            final saved = await Navigator.of(context).push<bool>(
+              MaterialPageRoute(
+                builder: (_) => CharacterPromptEditorPage(
+                  api: widget.api,
+                  character: widget.character,
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('关闭'),
-                ),
-              ],
-            ),
-          ),
+            );
+            if (saved == true && mounted) setState(() {});
+          },
         ),
         ListTile(
           leading: const Icon(Icons.cloud_outlined),
@@ -1622,8 +1566,8 @@ class _MemoriesPageState extends State<_MemoriesPage> {
   );
 }
 
-class _CharacterVoiceDialog extends StatefulWidget {
-  const _CharacterVoiceDialog({
+class _CharacterVoicePage extends StatefulWidget {
+  const _CharacterVoicePage({
     required this.api,
     required this.character,
     required this.settings,
@@ -1634,10 +1578,10 @@ class _CharacterVoiceDialog extends StatefulWidget {
   final Map<String, dynamic> settings;
 
   @override
-  State<_CharacterVoiceDialog> createState() => _CharacterVoiceDialogState();
+  State<_CharacterVoicePage> createState() => _CharacterVoicePageState();
 }
 
-class _CharacterVoiceDialogState extends State<_CharacterVoiceDialog> {
+class _CharacterVoicePageState extends State<_CharacterVoicePage> {
   late final _description = TextEditingController(
     text: widget.settings['description']?.toString() ?? '',
   );
@@ -1670,7 +1614,9 @@ class _CharacterVoiceDialogState extends State<_CharacterVoiceDialog> {
           'description': _description.text.trim(),
         },
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -1679,7 +1625,7 @@ class _CharacterVoiceDialogState extends State<_CharacterVoiceDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => ConfigurationPage(
     title: Text('${widget.character['name'] ?? '数字人'} · 语音设置'),
     content: SizedBox(
       width: 440,
@@ -1854,7 +1800,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           payload,
         );
       }
-      // A popped dialog stays mounted during its reverse animation.
+      // A popped route stays mounted during its reverse animation.
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(context, true);
       }
@@ -1866,7 +1812,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => ConfigurationPage(
     title: Text(widget.memory == null ? '新增记忆' : '编辑记忆'),
     content: SizedBox(
       width: 500,
@@ -2008,73 +1954,23 @@ class _SettingsPageState extends State<_SettingsPage> {
     }
   }
 
-  Future<void> _addProfile() async {
-    final name = TextEditingController();
-    final baseUrl = TextEditingController(text: 'https://');
-    final key = TextEditingController();
-    final model = TextEditingController();
-    final payload = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogContext) => _DialogControllers(
-        controllers: [name, baseUrl, key, model],
-        child: AlertDialog(
-          title: const Text('新增 LLM API'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: name,
-                  decoration: const InputDecoration(labelText: '配置名称'),
-                ),
-                TextField(
-                  controller: baseUrl,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(labelText: 'Base URL'),
-                ),
-                TextField(
-                  controller: key,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'API Key（仅发送至服务器）',
-                  ),
-                ),
-                TextField(
-                  controller: model,
-                  decoration: const InputDecoration(labelText: '默认模型 ID'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, {
-                'name': name.text.trim(),
-                'baseUrl': baseUrl.text.trim(),
-                'apiKey': key.text.trim(),
-                'defaultModel': model.text.trim(),
-              }),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+  Future<void> _addProfile([Map<String, dynamic>? profile]) async {
+    final saved = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (_) => LlmProfileEditorPage(api: widget.api, profile: profile),
       ),
     );
-    if (payload == null) return;
-    try {
-      await widget.api.post('/llm-api-profiles', payload);
-      await _load();
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-    }
+    if (!mounted || saved == null) return;
+    await _load();
+  }
+
+  Future<void> _models(Map<String, dynamic> profile) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LlmModelsPage(api: widget.api, profile: profile),
+      ),
+    );
+    if (mounted) await _load();
   }
 
   @override
@@ -2163,6 +2059,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 (profile) => Card(
                   child: ListTile(
                     leading: const Icon(Icons.cloud_outlined),
+                    onTap: () => _addProfile(profile),
                     title: Text(profile['name']?.toString() ?? ''),
                     subtitle: Text(
                       '${profile['baseUrl'] ?? ''}\n${profile['defaultModel'] ?? ''} · ${profile['hasApiKey'] == true ? '密钥已保存' : '缺少密钥'}',
@@ -2171,94 +2068,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                     trailing: IconButton(
                       tooltip: '获取模型列表',
                       icon: const Icon(Icons.refresh),
-                      onPressed: () async {
-                        try {
-                          final result = await widget.api.get(
-                            '/llm-api-profiles/${profile['id']}/models',
-                          );
-                          if (context.mounted) {
-                            showDialog<void>(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                title: const Text('可用模型'),
-                                content: SizedBox(
-                                  width: 360,
-                                  height: 400,
-                                  child: ListView(
-                                    children: _items(result['items'])
-                                        .map(
-                                          (model) => ListTile(
-                                            onTap: () async {
-                                              final selected = model['id']
-                                                  ?.toString();
-                                              if (selected == null ||
-                                                  selected.isEmpty) {
-                                                return;
-                                              }
-                                              try {
-                                                await widget.api.put(
-                                                  '/llm-api-profiles/${Uri.encodeComponent(profile['id'].toString())}',
-                                                  {
-                                                    'name': profile['name'],
-                                                    'baseUrl':
-                                                        profile['baseUrl'],
-                                                    'defaultModel': selected,
-                                                  },
-                                                );
-                                                if (!mounted ||
-                                                    !context.mounted) {
-                                                  return;
-                                                }
-                                                Navigator.pop(context);
-                                                ScaffoldMessenger.of(
-                                                  this.context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      '默认模型已更新：$selected',
-                                                    ),
-                                                  ),
-                                                );
-                                                await _load();
-                                              } catch (error) {
-                                                if (mounted) {
-                                                  ScaffoldMessenger.of(
-                                                    this.context,
-                                                  ).showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        error.toString(),
-                                                      ),
-                                                    ),
-                                                  );
-                                                }
-                                              }
-                                            },
-                                            title: Text(
-                                              model['id']?.toString() ?? '',
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
-                                  ),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('关闭'),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }
-                        } catch (error) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(error.toString())),
-                            );
-                          }
-                        }
-                      },
+                      onPressed: () => _models(profile),
                     ),
                   ),
                 ),
@@ -2448,28 +2258,12 @@ class _MediaConfigsPageState extends State<_MediaConfigsPage> {
       (item) => item['provider'] == provider,
       orElse: () => {'provider': provider},
     );
-    final payload = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => _MediaConfigDialog(config: current),
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _MediaConfigPage(api: widget.api, config: current),
+      ),
     );
-    if (payload == null) return;
-    try {
-      final saved = await widget.api.put('/media-configs/$provider', payload);
-      if (!mounted) return;
-      setState(() {
-        _configs = [
-          for (final item in _configs)
-            if (item['provider'] != provider) item,
-          saved,
-        ];
-        _error = null;
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('媒体服务配置已保存。')));
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    }
+    if (mounted && saved == true) await _load();
   }
 
   @override
@@ -2533,15 +2327,16 @@ class _MediaConfigsPageState extends State<_MediaConfigsPage> {
   );
 }
 
-class _MediaConfigDialog extends StatefulWidget {
-  const _MediaConfigDialog({required this.config});
+class _MediaConfigPage extends StatefulWidget {
+  const _MediaConfigPage({required this.config, required this.api});
+  final YaojingServerApi api;
   final Map<String, dynamic> config;
 
   @override
-  State<_MediaConfigDialog> createState() => _MediaConfigDialogState();
+  State<_MediaConfigPage> createState() => _MediaConfigPageState();
 }
 
-class _MediaConfigDialogState extends State<_MediaConfigDialog> {
+class _MediaConfigPageState extends State<_MediaConfigPage> {
   final _form = GlobalKey<FormState>();
   late final _baseUrl = TextEditingController(
     text:
@@ -2552,6 +2347,7 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
   );
   final _apiKey = TextEditingController();
   String? _error;
+  bool _saving = false;
   bool get _latent => widget.config['provider'] == 'latent';
 
   @override
@@ -2561,16 +2357,29 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
     super.dispose();
   }
 
-  void _save() {
-    if (!_form.currentState!.validate()) return;
-    Navigator.pop(context, {
-      'baseUrl': _baseUrl.text.trim(),
-      if (_apiKey.text.trim().isNotEmpty) 'apiKey': _apiKey.text.trim(),
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
     });
+    try {
+      await widget.api.put('/media-configs/${widget.config['provider']}', {
+        'baseUrl': _baseUrl.text.trim(),
+        if (_apiKey.text.trim().isNotEmpty) 'apiKey': _apiKey.text.trim(),
+      });
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => ConfigurationPage(
     title: Text(_latent ? '图片生成 · Latent' : '语音合成 · MiMo'),
     content: SizedBox(
       width: 480,
@@ -2582,6 +2391,7 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
             children: [
               TextFormField(
                 controller: _baseUrl,
+                enabled: !_saving,
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(labelText: 'Base URL'),
                 validator: (value) =>
@@ -2591,6 +2401,7 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
               ),
               TextField(
                 controller: _apiKey,
+                enabled: !_saving,
                 obscureText: true,
                 decoration: InputDecoration(
                   labelText: 'API Key',
@@ -2611,10 +2422,13 @@ class _MediaConfigDialogState extends State<_MediaConfigDialog> {
     ),
     actions: [
       TextButton(
-        onPressed: () => Navigator.pop(context),
+        onPressed: _saving ? null : () => Navigator.pop(context),
         child: const Text('取消'),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存')),
+      FilledButton(
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? '保存中…' : '保存'),
+      ),
     ],
   );
 }
@@ -3029,35 +2843,22 @@ class _ChatPageState extends State<_ChatPage> {
   }
 
   Future<void> _createImage() async {
-    var prompt = '';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('生成图片'),
-        content: TextField(
-          autofocus: true,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(labelText: '图片描述'),
-          onChanged: (value) => prompt = value,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('生成'),
-          ),
-        ],
+    if (_mediaBusy) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ImagePromptEditorPage(onGenerate: _generateImage),
       ),
     );
-    if (!mounted || confirmed != true || prompt.trim().isEmpty || _mediaBusy) {
-      return;
-    }
+  }
+
+  Future<void> _generateImage(String prompt) async {
+    if (!mounted || _mediaBusy) return;
     setState(() => _mediaBusy = true);
     try {
+      if (_pendingImageTask != null) {
+        await _publishImage();
+        return;
+      }
       final accepted = await widget.api.post(
         '/media-tasks/images',
         {'prompt': prompt.trim(), 'characterId': _speakerId},
@@ -3070,12 +2871,6 @@ class _ChatPageState extends State<_ChatPage> {
       }
       _pendingImageTask = task['id'].toString();
       await _publishImage();
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
-      }
     } finally {
       if (mounted) setState(() => _mediaBusy = false);
     }

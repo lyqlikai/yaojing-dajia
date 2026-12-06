@@ -679,6 +679,26 @@ void main() {
   );
 
   testWidgets(
+    'late voice save during page dismissal never pops character details',
+    (tester) async {
+      final server = _MemoryServer();
+      await _openMemories(tester, server);
+      await tester.tap(find.text('语音语言与音色'));
+      await tester.pumpAndSettle();
+      final pending = Completer<http.Response>();
+      server.nextWrite = pending;
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 20));
+      pending.complete(_json({}));
+      await tester.pumpAndSettle();
+      expect(find.text('Fairy · 记忆'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'multi-character group creation lists the group and sends as selected speaker',
     (tester) async {
       _storedSession();
@@ -1069,7 +1089,9 @@ void main() {
       await _openChat(tester, api);
       await tester.tap(find.byTooltip('生成图片'));
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       await tester.enterText(find.byType(TextField).last, 'a small fox');
+      await tester.pump();
       await tester.tap(find.text('生成'));
       await tester.pumpAndSettle();
 
@@ -1379,6 +1401,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('character creation retains draft on backend save failure', (
+    tester,
+  ) async {
+    final server = _MemoryServer()..failWrite = true;
+    _storedSession();
+    await tester.pumpWidget(YaojingDajiaApp(api: server.api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数字人').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.person_add_alt_1));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '名称'),
+      'Recovery fairy',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('新建数字人'), findsOneWidget);
+    expect(find.text('Recovery fairy'), findsOneWidget);
+    expect(find.textContaining('Write unavailable'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'newly added settings profile is available when creating a character',
     (tester) async {
@@ -1411,6 +1456,15 @@ void main() {
       await tester.enterText(
         find.widgetWithText(TextField, '配置名称'),
         'Fresh profile',
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Base URL'),
+        'https://api.example.com/v1',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'API Key（仅发送至服务器）'),
+        'test-key',
       );
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
@@ -1739,7 +1793,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('获取模型列表'));
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       await tester.tap(find.text('new-model'));
+      await tester.pumpAndSettle();
+      expect(find.text('模型高级提示词'), findsOneWidget);
+      await tester.ensureVisible(find.text('设为默认模型'));
+      await tester.tap(find.text('设为默认模型'));
       await tester.pumpAndSettle();
       expect(
         requests.any((request) => request.url.path.endsWith('/models')),
@@ -1867,6 +1926,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('语音语言与音色'));
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.widgetWithText(AppBar, 'Fairy · 语音设置'), findsOneWidget);
       await tester.tap(find.text('Chinese'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('English').last);

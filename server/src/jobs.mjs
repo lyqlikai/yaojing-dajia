@@ -1,6 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { decryptSecret } from './security.mjs';
 import { buildMemoryPrompt } from './memories.mjs';
+import { priorityMessages } from './modelPrompts.mjs';
 
 const id = () => randomBytes(16).toString('hex');
 const now = () => new Date().toISOString();
@@ -132,7 +133,7 @@ export function registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter,
         memories = facts.map(m => m.content).join('\n').slice(0,Math.min(6000,Math.floor(character.contextLimit*0.4)));
       }
       const summary = membership.joined_sequence <= 1 ? db.prepare('SELECT summary FROM summaries WHERE conversation_id=? AND character_id=?').get(job.conversation_id,characterId)?.summary : '';
-      const messages = [{ role: 'system', content: [`You are ${character.name}.`, character.description, character.systemPrompt, character.speakingPreferences, character.userRelationship, character.location ? `Location: ${character.location} (${character.timezone})` : '', character.appearance, memories, summary ? `Continuity summary:\n${summary}` : ''].filter(Boolean).join('\n\n') }, ...history.map(m => ({ role: m.role, content: m.character_name ? `${m.character_name}: ${m.content}` : m.content }))];
+      const messages = [...priorityMessages(db, profile.id, character.effectiveModel), { role: 'system', content: [`You are ${character.name}.`, character.description, character.systemPrompt, character.speakingPreferences, character.userRelationship, character.location ? `Location: ${character.location} (${character.timezone})` : '', character.appearance, memories, summary ? `Continuity summary:\n${summary}` : ''].filter(Boolean).join('\n\n') }, ...history.map(m => ({ role: m.role, content: m.character_name ? `${m.character_name}: ${m.content}` : m.content }))];
       const outputLimit = character.generation.max_tokens ?? Math.min(2048,Math.floor(character.contextLimit*0.15));
       const estimate = messages.reduce((sum,m) => sum + 4 + Math.ceil(m.content.length/2),0);
       if (estimate + outputLimit + Math.ceil(character.contextLimit*0.05) > character.contextLimit) throw new Error('context_budget_exceeded');
