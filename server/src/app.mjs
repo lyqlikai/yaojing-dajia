@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import { registerAdmin } from './admin.mjs';
+import { adminConfig } from './adminAccess.mjs';
 import Database from 'better-sqlite3';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -7,7 +9,7 @@ import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { normalizeProfile, publicProfile } from './llmProfile.mjs';
 import { buildMemoryPrompt, registerMemoryRoutes } from './memories.mjs';
-import { registerMediaRoutes } from './media.mjs';
+import { registerMediaRoutes, characterVoice } from './media.mjs';
 import { registerJobRoutes } from './jobs.mjs';
 import { registerModelPrompts, priorityMessages } from './modelPrompts.mjs';
 import { decryptSecret, encryptSecret } from './security.mjs';
@@ -155,14 +157,16 @@ function normalizeCharacter(input, existing = {}) {
   if (!Number.isInteger(contextLimit) || contextLimit < 1024 || contextLimit > 2000000) throw new TypeError('Context limit must be between 1,024 and 2,000,000 tokens.');
   output.relationships = rel; output.generation = generation; output.contextLimit = contextLimit;
   output.memoryEnabled = input.memoryEnabled ?? existing.memoryEnabled ?? true;
-  output.llmProfileId = input.llmProfileId ?? existing.llmProfileId ?? null;
+  output.llmProfileId = Object.hasOwn(input, 'llmProfileId') ? input.llmProfileId : (existing.llmProfileId ?? null);
+  if (output.llmProfileId !== null && (typeof output.llmProfileId !== 'string' || !output.llmProfileId)) throw new TypeError('Invalid llmProfileId.');
   output.modelOverride = output.modelOverride;
   return output;
 }
 
-export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fetchImpl = fetch, lookupFn = lookup } = {}) {
+export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fetchImpl = fetch, lookupFn = lookup, admin, adminJwksFetch, adminClock } = {}) {
   if (!Buffer.isBuffer(masterKey) || masterKey.length !== 32) throw new Error('A 32-byte master encryption key is required.');
   if (typeof setupToken !== 'string' || setupToken.length < 16) throw new Error('SETUP_TOKEN must be configured with at least 16 characters.');
+  const validatedAdmin = adminConfig(admin);
   const db = initDb(dbPath);
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   app.addHook('onClose', async () => db.close());
@@ -279,12 +283,16 @@ export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fe
   app.get('/api/v1/characters', async () => ({ items: db.prepare('SELECT * FROM characters ORDER BY name COLLATE NOCASE').all().map((row) => getCharacter(row.id)) }));
   app.post('/api/v1/characters', async (request, reply) => {
     let character;
+    const voice = characterVoice(request.body?.voice);
     try { character = normalizeCharacter(request.body ?? {}); } catch (error) { return reply.code(400).send({ error: 'invalid_character', message: error.message }); }
     if (!validAvatar(character.avatarUrl, request.user.user_id)) return reply.code(400).send({ error: 'invalid_avatar' });
     if (character.llmProfileId && !findProfile(character.llmProfileId)) return reply.code(400).send({ error: 'unknown_llm_profile' });
     const id = randomBytes(16).toString('hex'); const timestamp = now();
-    db.prepare(`INSERT INTO characters(id,name,avatar_url,description,system_prompt,user_relationship,relationships_json,speaking_preferences,location,timezone,appearance,llm_profile_id,model_override,generation_json,context_limit,memory_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    db.transaction(() => {
+      db.prepare(`INSERT INTO characters(id,name,avatar_url,description,system_prompt,user_relationship,relationships_json,speaking_preferences,location,timezone,appearance,llm_profile_id,model_override,generation_json,context_limit,memory_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, character.name, character.avatarUrl, character.description, character.systemPrompt, character.userRelationship, JSON.stringify(character.relationships), character.speakingPreferences, character.location, character.timezone, character.appearance, character.llmProfileId, character.modelOverride, JSON.stringify(character.generation), character.contextLimit, character.memoryEnabled ? 1 : 0, timestamp, timestamp);
+      db.prepare('INSERT INTO media_character_voices(owner_id,character_id,settings_json) VALUES(?,?,?)').run(request.user.user_id, id, JSON.stringify(voice));
+    })();
     return reply.code(201).send(getCharacter(id));
   });
   app.put('/api/v1/characters/:id', async (request, reply) => {
@@ -519,5 +527,6 @@ export async function createApp({ dbPath = ':memory:', masterKey, setupToken, fe
     };
   });
 
+  registerAdmin(app, { config: validatedAdmin, jwksFetch: adminJwksFetch, clock: adminClock, revokeToken: token => db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(token)) });
   return app;
 }

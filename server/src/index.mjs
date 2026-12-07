@@ -11,6 +11,11 @@ const app = await createApp({
   dbPath: resolve(dataDir, 'yaojing.sqlite3'),
   masterKey,
   setupToken,
+  admin: {
+    publicOrigin: process.env.ADMIN_PUBLIC_ORIGIN,
+    teamDomain: process.env.CF_ACCESS_TEAM_DOMAIN,
+    audience: process.env.CF_ACCESS_AUD,
+  },
 });
 const host = process.env.BIND_HOST ?? '127.0.0.1';
 const port = Number(process.env.PORT ?? 3000);

@@ -1401,6 +1401,65 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'new character has all five independent voice controls and saves them atomically',
+    (tester) async {
+      _storedSession();
+      Map<String, dynamic>? created;
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/v1/characters' &&
+              request.method == 'POST') {
+            created = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json({'id': 'new-fairy', ...created!});
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.person_add_alt_1));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(DropdownButtonFormField<String>, '语音模型'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(DropdownButtonFormField<String>, '预设音色'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(DropdownButtonFormField<String>, 'TTS 语言'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(DropdownButtonFormField<String>, '音频格式'),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '名称'),
+        'New fairy',
+      );
+      await tester.ensureVisible(find.widgetWithText(TextField, '声音描述'));
+      await tester.enterText(
+        find.widgetWithText(TextField, '声音描述'),
+        'Only this fairy',
+      );
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(created?['voice'], {
+        'model': 'mimo-v2.5-tts',
+        'voice': 'mimo_default',
+        'language': 'Chinese',
+        'format': 'wav',
+        'description': 'Only this fairy',
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('character creation retains draft on backend save failure', (
     tester,
   ) async {
@@ -1475,7 +1534,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('新建数字人'), findsOneWidget);
-      expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('character-llm-profile')),
+        findsOneWidget,
+      );
       expect(find.text('Fresh profile'), findsOneWidget);
       expect(find.text('所在地'), findsOneWidget);
       expect(find.text('所在地 / 时区'), findsNothing);
@@ -1928,6 +1990,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.widgetWithText(AppBar, 'Fairy · 语音设置'), findsOneWidget);
+      expect(
+        find.text('此角色独立保存模型、音色、语言、格式和声音描述；服务地址与密钥在媒体服务中统一配置。'),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Chinese'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('English').last);
@@ -1940,6 +2006,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(savedVoice?['language'], 'English');
       expect(savedVoice?['voice'], 'Mia');
+      expect(savedVoice?['model'], 'mimo-v2.5-tts');
+      expect(savedVoice?['format'], 'wav');
+      expect(savedVoice?['description'], '');
+    },
+  );
+
+  testWidgets(
+    'stored character voice retains every field and failed save keeps the draft',
+    (tester) async {
+      _storedSession();
+      var failLoad = true;
+      Map<String, dynamic>? sent;
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/v1/characters') {
+            return _json({
+              'items': [
+                {'id': 'fairy', 'name': 'Fairy', 'memoryEnabled': true},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v1/characters/fairy/voice') {
+            if (request.method == 'GET') {
+              return failLoad
+                  ? _json({'message': 'Voice read unavailable'}, 503)
+                  : _json({
+                      'model': 'mimo-v2.5-tts-voicedesign',
+                      'language': 'Japanese',
+                      'format': 'mp3',
+                      'description': 'Stored design',
+                    });
+            }
+            sent = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json({'message': 'Voice write unavailable'}, 503);
+          }
+          return _json(_payload(request));
+        }),
+      );
+      await tester.pumpWidget(YaojingDajiaApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('数字人').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fairy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('语音语言与音色'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Voice read unavailable'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Fairy · 语音设置'), findsNothing);
+      expect(sent, isNull);
+      failLoad = false;
+      await tester.tap(find.text('语音语言与音色'));
+      await tester.pumpAndSettle();
+      expect(find.text('Japanese'), findsOneWidget);
+      expect(find.text('mp3'), findsOneWidget);
+      expect(find.text('Stored design'), findsOneWidget);
+      expect(find.text('预设音色'), findsNothing);
+      await tester.enterText(find.byType(TextField).last, 'Edited design');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Voice write unavailable'), findsOneWidget);
+      expect(find.text('Edited design'), findsOneWidget);
+      expect(sent, {
+        'model': 'mimo-v2.5-tts-voicedesign',
+        'language': 'Japanese',
+        'format': 'mp3',
+        'description': 'Edited design',
+      });
+      expect(tester.takeException(), isNull);
     },
   );
 

@@ -36,6 +36,10 @@ function normalizeVoice(input, explicitVoice = false) {
   } else if (!voices.includes(input.voice)) throw bad('unsupported_voice');
   return out;
 }
+export function characterVoice(input = {}) {
+  objectKeys(input, voiceKeys);
+  return normalizeVoice({ ...defaults.mimo, ...input }, Object.hasOwn(input, 'voice'));
+}
 // Fail closed on special/reserved ranges. IPv6 is limited to global unicast;
 // IPv4-mapped, transition, link-local and unique-local addresses are denied.
 function publicAddress(address) {
@@ -207,7 +211,25 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     const row = db.prepare('SELECT * FROM media_configs WHERE owner_id=? AND provider=?').get(owner, provider);
     return row ? JSON.parse(decryptSecret(row.encrypted_settings, masterKey)) : null;
   };
-  const publicConfig = (provider, config) => ({ provider, ...Object.fromEntries(Object.entries(config ?? defaults[provider]).filter(([key]) => key !== 'apiKey')), hasApiKey: Boolean(config?.apiKey) });
+  const publicConfig = (provider, config) => ({ provider, ...Object.fromEntries(Object.entries(config ?? defaults[provider]).filter(([key]) => key !== 'apiKey')), hasApiKey: !!(config?.apiKey) });
+  // One atomic, restart-safe snapshot of the *previous effective* voice. The
+  // marker prevents newly created characters from inheriting retired globals.
+  db.exec('CREATE TABLE IF NOT EXISTS media_migrations (name TEXT PRIMARY KEY)');
+  db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM media_migrations WHERE name=?').get('character-voice-v1')) return;
+    const save = db.prepare(`INSERT INTO media_character_voices(owner_id,character_id,settings_json) VALUES(?,?,?)
+      ON CONFLICT(owner_id,character_id) DO UPDATE SET settings_json=excluded.settings_json`);
+    for (const { id: owner } of db.prepare('SELECT id FROM users').all()) {
+      const legacy = readConfig(owner, 'mimo') ?? {};
+      for (const { id } of db.prepare('SELECT id FROM characters').all()) {
+        const row = db.prepare('SELECT settings_json FROM media_character_voices WHERE owner_id=? AND character_id=?').get(owner, id);
+        const override = row ? JSON.parse(row.settings_json) : {};
+        const effective = normalizeVoice({ ...defaults.mimo, ...legacy, ...override }, Object.hasOwn(override, 'voice'));
+        save.run(owner, id, JSON.stringify(effective));
+      }
+    }
+    db.prepare('INSERT INTO media_migrations(name) VALUES(?)').run('character-voice-v1');
+  })();
   app.get('/api/v1/media-configs', async (request) => ({ items: Object.keys(defaults).map((provider) => publicConfig(provider, readConfig(request.user.user_id, provider))) }));
   app.put('/api/v1/media-configs/:provider', async (request) => {
     const { provider } = request.params;
@@ -218,9 +240,11 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     const config = { ...defaults[provider], ...old, ...input };
     config.baseUrl = await normalizeBase(config.baseUrl, provider, lookupFn);
     if (provider === 'mimo') {
-      const voice = normalizeVoice(config, Object.hasOwn(input, 'voice'));
+      normalizeVoice(config, Object.hasOwn(input, 'voice'));
       for (const key of voiceKeys) delete config[key];
-      Object.assign(config, voice);
+      // Accept valid legacy client payloads but freeze their obsolete defaults.
+      // Neither new characters nor dispatch ever reads these compatibility fields.
+      Object.assign(config, Object.fromEntries(voiceKeys.filter(key => Object.hasOwn(old ?? defaults.mimo, key)).map(key => [key, (old ?? defaults.mimo)[key]])));
     }
     if (typeof config.apiKey !== 'string' || !config.apiKey || config.apiKey.length > 8192) throw bad('invalid_api_key');
     db.prepare(`INSERT INTO media_configs(owner_id,provider,encrypted_settings,updated_at) VALUES(?,?,?,?)
@@ -291,7 +315,8 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
   });
   const voiceOverride = (owner, id) => {
     const row = db.prepare('SELECT settings_json FROM media_character_voices WHERE owner_id=? AND character_id=?').get(owner, id);
-    return row ? JSON.parse(row.settings_json) : {};
+    const stored = row ? JSON.parse(row.settings_json) : {};
+    return normalizeVoice({ ...defaults.mimo, ...stored }, false);
   };
   app.get('/api/v1/characters/:id/voice', async (request) => {
     if (!characterExists(request.params.id)) throw bad('unknown_character', 404);
@@ -300,12 +325,11 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
   app.put('/api/v1/characters/:id/voice', async (request) => {
     if (!characterExists(request.params.id)) throw bad('unknown_character', 404);
     objectKeys(request.body, voiceKeys);
-    const config = { ...defaults.mimo, ...(readConfig(request.user.user_id, 'mimo') ?? {}) };
-    normalizeVoice({ ...config, ...request.body }, Object.hasOwn(request.body, 'voice'));
+    const config = normalizeVoice({ ...voiceOverride(request.user.user_id, request.params.id), ...request.body }, Object.hasOwn(request.body, 'voice'));
     db.prepare(`INSERT INTO media_character_voices(owner_id,character_id,settings_json) VALUES(?,?,?)
       ON CONFLICT(owner_id,character_id) DO UPDATE SET settings_json=excluded.settings_json`)
-      .run(request.user.user_id, request.params.id, JSON.stringify(request.body));
-    return request.body;
+      .run(request.user.user_id, request.params.id, JSON.stringify(config));
+    return config;
   });
   const cachedAsset = (owner, cacheKey) => {
     if (!cacheKey) return null;
@@ -345,16 +369,11 @@ export function registerMediaRoutes(app, { db, dbPath, masterKey, lookupFn, fetc
     let config = readConfig(owner, kind === 'image' ? 'latent' : 'mimo');
     if (!config) throw bad('media_provider_not_configured', 409);
     if (kind === 'tts') {
-      const override = characterId ? voiceOverride(owner, characterId) : {};
+      const override = characterId ? voiceOverride(owner, characterId) : normalizeVoice(defaults.mimo);
       config = {
-        ...defaults.mimo,
-        ...config,
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
-        ...normalizeVoice(
-          { ...defaults.mimo, ...config, ...override },
-          Object.hasOwn(override, 'voice'),
-        ),
+        ...override,
       };
     }
     const id = randomUUID(); const timestamp = now(); const at = Date.now();

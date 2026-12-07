@@ -1,0 +1,7 @@
+{
+  "name": "yaojing-admin-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test *.test.mjs"},
+  "devDependencies": {"playwright": "1.65.2"}
+}

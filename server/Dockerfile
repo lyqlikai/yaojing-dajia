@@ -19,6 +19,7 @@ WORKDIR /app
 COPY --from=dependencies --chown=app:app /app/node_modules ./node_modules
 COPY --chown=app:app package.json ./package.json
 COPY --chown=app:app src ./src
+COPY --chown=app:app admin ./admin
 USER 10001:10001
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

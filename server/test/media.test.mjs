@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createApp } from '../src/app.mjs';
+import { encryptSecret } from '../src/security.mjs';
 
 const masterKey = Buffer.alloc(32, 9);
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -21,6 +22,136 @@ async function ready(t, options = {}) {
   const call = (method, url, payload, extra = {}) => app.inject({ method, url: `/api/v1${url}`, headers: { ...headers, ...extra }, ...(payload === undefined ? {} : { payload }) });
   return { app, call, dir, headers };
 }
+
+test('character voices materialize all settings and partial edits never inherit global personality', async (t) => {
+  const calls = [];
+  const { app, call } = await ready(t, { fetchImpl: async (url, options) => {
+    calls.push(JSON.parse(options.body));
+    return json({ choices: [{ finish_reason: 'stop', message: { audio: { data: Buffer.from('RIFF0000WAVEfmt fake audio').toString('base64') } } }] });
+  } });
+  await call('PUT', '/media-configs/mimo', { apiKey: 'shared', language: 'English', voice: 'Mia', description: 'legacy global' });
+  const a = (await call('POST', '/characters', { name: 'A' })).json();
+  assert.deepEqual((await call('GET', `/characters/${a.id}/voice`)).json(), { model: 'mimo-v2.5-tts', voice: 'mimo_default', language: 'Chinese', format: 'wav', description: '' });
+  await call('PUT', `/characters/${a.id}/voice`, { voice: 'Chloe', description: 'only A' });
+  await call('PUT', `/characters/${a.id}/voice`, { language: 'Japanese' });
+  const v = (await call('GET', `/characters/${a.id}/voice`)).json();
+  assert.equal(v.voice, 'Chloe'); assert.equal(v.description, 'only A');
+  await call('PUT', '/media-configs/mimo', { language: 'Korean', voice: 'Dean' });
+  const task = await call('POST', '/media-tasks/tts', { text: 'A speaking', characterId: a.id }, { 'idempotency-key': 'isolated-a' });
+  await app.media.runOnce();
+  assert.equal((await call('GET', `/media-tasks/${task.json().id}`)).json().status, 'succeeded');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { model: v.model, stream: false, messages: [{ role: 'user', content: 'Speak in Japanese. only A' }, { role: 'assistant', content: 'A speaking' }], audio: { format: v.format, voice: 'Chloe' } });
+});
+
+test('character creation atomically saves its independent voice and rejects invalid voice without creating a character', async (t) => {
+  const { call } = await ready(t);
+  const voice = {model:'mimo-v2.5-tts-voicedesign', language:'English', format:'mp3', description:'warm designed voice'};
+  const created = await call('POST', '/characters', {name:'Designed', voice});
+  assert.equal(created.statusCode, 201);
+  assert.deepEqual((await call('GET', `/characters/${created.json().id}/voice`)).json(), voice);
+  assert.equal((await call('POST', '/characters', {name:'Invalid', voice:{model:'invented'}})).statusCode, 400);
+  assert.equal((await call('GET', '/characters')).json().items.length, 1);
+});
+
+test('legacy disk migration snapshots missing and partial voices once, resumes queued snapshots and survives restart', async (t) => {
+  const { app, call, dir, headers } = await ready(t);
+  const a = (await call('POST', '/characters', { name: 'Legacy A' })).json();
+  const b = (await call('POST', '/characters', { name: 'Legacy B' })).json();
+  const c = (await call('POST', '/characters', { name: 'Legacy C' })).json();
+  await app.close();
+  const db = new Database(join(dir, 'test.sqlite'));
+  const owner = db.prepare('SELECT id FROM users').get().id;
+  const legacy = {baseUrl:'https://api.xiaomimimo.com/v1', apiKey:'old-shared-key', model:'mimo-v2.5-tts', voice:'Mia', language:'English', format:'mp3', description:'Old global'};
+  db.prepare('INSERT INTO media_configs VALUES(?,?,?,?)').run(owner, 'mimo', encryptSecret(JSON.stringify(legacy), masterKey), new Date().toISOString());
+  db.prepare('DELETE FROM media_migrations').run();
+  db.prepare('DELETE FROM media_character_voices WHERE character_id=?').run(a.id);
+  db.prepare('UPDATE media_character_voices SET settings_json=? WHERE character_id=?').run(JSON.stringify({voice:'Chloe', description:'B only'}), b.id);
+  db.prepare('UPDATE media_character_voices SET settings_json=? WHERE character_id=?').run(JSON.stringify({model:'mimo-v2.5-tts-voicedesign', language:'Japanese', format:'pcm16', description:'C design'}), c.id);
+  db.close();
+  const calls = [];
+  let current = await createApp({ setupToken:'media-test-setup-token', dbPath: join(dir, 'test.sqlite'), masterKey, lookupFn: publicLookup, fetchImpl: async (_url, options) => {
+    calls.push({body:JSON.parse(options.body), key: options.headers['api-key']});
+    const format = calls.at(-1).body.audio.format;
+    const bytes = format === 'mp3' ? Buffer.from('ID3fixture') : Buffer.from([0,1,2,3]);
+    return json({choices:[{finish_reason:'stop',message:{audio:{data:bytes.toString('base64')}}}]});
+  } });
+  t.after(() => current.close());
+  const invoke = (method, url, payload, extra={}) => current.inject({method,url:'/api/v1'+url,headers:{...headers,...extra},...(payload===undefined?{}:{payload})});
+  const expected = [
+    {model:legacy.model, voice:'Mia', language:'English', format:'mp3', description:'Old global'},
+    {model:legacy.model, voice:'Chloe', language:'English', format:'mp3', description:'B only'},
+    {model:'mimo-v2.5-tts-voicedesign', language:'Japanese', format:'pcm16', description:'C design'},
+  ];
+  for (const [i, character] of [a,b,c].entries()) assert.deepEqual((await invoke('GET', `/characters/${character.id}/voice`)).json(), expected[i]);
+  const queued = [];
+  for (const [i, character] of [a,b,c].entries()) {
+    const response = await invoke('POST', '/media-tasks/tts', {characterId:character.id,text:'Legacy '+i}, {'idempotency-key':'legacy-'+i});
+    assert.equal(response.statusCode,202); queued.push(response.json().id);
+  }
+  await invoke('PUT', '/media-configs/mimo', {apiKey:'changed-key', voice:'Dean', language:'Korean', format:'wav', description:'must not leak'});
+  await invoke('PUT', `/characters/${a.id}/voice`, {voice:'Dean'});
+  await current.close();
+  current = await createApp({setupToken:'media-test-setup-token',dbPath:join(dir,'test.sqlite'),masterKey,lookupFn:publicLookup,fetchImpl: async (_url,options) => {
+    const body=JSON.parse(options.body); calls.push({body,key:options.headers['api-key']});
+    return json({choices:[{finish_reason:'stop',message:{audio:{data:(body.audio.format==='mp3'?Buffer.from('ID3fixture'):Buffer.from([0,1,2,3])).toString('base64')}}}]});
+  }});
+  await current.media.runOnce();
+  assert.equal(calls.length,3);
+  for (const [i,id] of queued.entries()) {
+    assert.equal((await invoke('GET', `/media-tasks/${id}`)).json().status,'succeeded');
+    assert.equal(calls[i].key,'old-shared-key'); // queued tasks retain encrypted dispatch snapshot
+    assert.deepEqual(calls[i].body, {model:expected[i].model,stream:false,messages:[{role:'user',content:`Speak in ${expected[i].language}. ${expected[i].description}`},{role:'assistant',content:'Legacy '+i}],audio:{format:expected[i].format,...(expected[i].voice?{voice:expected[i].voice}:{})}});
+  }
+  assert.equal((await invoke('GET', `/characters/${a.id}/voice`)).json().voice,'Dean');
+  assert.deepEqual((await invoke('GET', `/characters/${b.id}/voice`)).json(),expected[1]);
+  const fresh=(await invoke('POST','/characters',{name:'Fresh after restart'})).json();
+  assert.equal((await invoke('GET',`/characters/${fresh.id}/voice`)).json().voice,'mimo_default');
+});
+
+test('private/group legacy/durable replies read aloud with their actual speaker complete independent voice', async t => {
+  const ttsCalls=[];
+  let replySequence=0;
+  const {app,call}=await ready(t,{fetchImpl:async (_url,options)=>{
+    const body=JSON.parse(options.body);
+    if (!body.audio) return new Response(`data: ${JSON.stringify({choices:[{delta:{content:'reply '+(++replySequence)},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`,{headers:{'content-type':'text/event-stream'}});
+    ttsCalls.push(body);
+    return json({choices:[{finish_reason:'stop',message:{audio:{data:Buffer.from('ID3fixture').toString('base64')}}}]});
+  }});
+  const profile=(await call('POST','/llm-api-profiles',{name:'Chat',baseUrl:'https://chat.example/v1',apiKey:'chat-fixture-key',defaultModel:'chat-model'})).json();
+  await call('PUT','/media-configs/mimo',{baseUrl:'https://api.xiaomimimo.com/v1',apiKey:'shared-fixture-key',voice:'Dean',description:'must not inherit'});
+  const voices=[{model:'mimo-v2.5-tts',voice:'Chloe',language:'English',format:'mp3',description:'Only Chloe'}, {model:'mimo-v2.5-tts-voicedesign',language:'Japanese',format:'pcm16',description:'Only designed speaker'}];
+  const characters=[];
+  for(const [i,voice] of voices.entries()) characters.push((await call('POST','/characters',{name:'Speaker '+i,llmProfileId:profile.id,voice})).json());
+  let sequence=0;
+  for(const type of ['private','group']) {
+    for(const [i,character] of characters.entries()) {
+      const conversation=(await call('POST','/conversations',{type,characterIds:type==='group'?characters.map(c=>c.id):[character.id]})).json();
+      for(const transport of ['messages','jobs']) {
+        const result=await call('POST',`/conversations/${conversation.id}/${transport}`,{content:'Speak',speakerId:character.id,mode:'manual',speakerIds:[character.id]}, {'idempotency-key':'chat-'+(++sequence)});
+        assert.equal(result.statusCode,transport==='jobs'?202:200,result.body);
+        if(transport==='jobs') {
+          let status;
+          for(let attempt=0;attempt<100;attempt++) {
+            status=(await call('GET',`/jobs/${result.json().jobId}`)).json().status;
+            if(['failed','succeeded'].includes(status)) break;
+            await new Promise(resolve=>setTimeout(resolve,5));
+          }
+          assert.equal(status,'succeeded');
+        }
+        const history=(await call('GET',`/conversations/${conversation.id}/messages`)).json().items;
+        const message=history.filter(m=>m.role==='assistant').at(-1);
+        assert.equal(message.characterId,character.id);
+        const task=await call('POST','/media-tasks/tts',{characterId:message.characterId,text:message.content},{'idempotency-key':'tts-'+sequence});
+        assert.equal(task.statusCode,202,task.body);
+        await app.media.runOnce();
+        assert.equal((await call('GET',`/media-tasks/${task.json().id}`)).json().status,'succeeded');
+        assert.deepEqual(ttsCalls.at(-1),{model:voices[i].model,stream:false,messages:[{role:'user',content:`Speak in ${voices[i].language}. ${voices[i].description}`},{role:'assistant',content:message.content}],audio:{format:voices[i].format,...(voices[i].voice?{voice:voices[i].voice}:{})}});
+      }
+    }
+  }
+  assert.equal(ttsCalls.length,8);
+});
 
 test('media configuration requires auth, encrypts credentials and never returns them', async (t) => {
   const { app, call, dir } = await ready(t);
@@ -50,7 +181,7 @@ test('configuration rejects unsafe destinations, unknown settings and unsupporte
   }
   const designed = await call('PUT', '/media-configs/mimo', { apiKey: 'fake', model: 'mimo-v2.5-tts-voicedesign', description: 'A calm warm voice' });
   assert.equal(designed.statusCode, 200);
-  assert.equal(designed.json().voice, undefined);
+  assert.equal(designed.json().voice, 'mimo_default'); // legacy personality writes are ignored
 });
 
 test('configuration rejects mixed public/private DNS answers', async (t) => {
@@ -271,7 +402,8 @@ test('voice design sends only supported audio fields and rejects an explicit pre
   const invalid = await call('PUT', '/media-configs/mimo', { apiKey: 'fake', model: 'mimo-v2.5-tts-voicedesign', description: 'A warm voice', voice: 'Mia' });
   assert.equal(invalid.statusCode, 400);
   assert.equal((await call('PUT', '/media-configs/mimo', { apiKey: 'fake', model: 'mimo-v2.5-tts-voicedesign', description: 'A warm voice' })).statusCode, 200);
-  const task = await call('POST', '/media-tasks/tts', { text: 'Hello' }, { 'idempotency-key': 'designed' });
+  const character = (await call('POST', '/characters', { name: 'Designer', voice: { model: 'mimo-v2.5-tts-voicedesign', description: 'A warm voice' } })).json();
+  const task = await call('POST', '/media-tasks/tts', { text: 'Hello', characterId: character.id }, { 'idempotency-key': 'designed' });
   await app.media.runOnce();
   assert.equal((await call('GET', `/media-tasks/${task.json().id}`)).json().status, 'succeeded');
   assert.deepEqual(body.audio, { format: 'wav' });

@@ -826,6 +826,14 @@ class _CharacterEditorPage extends StatefulWidget {
 }
 
 class _CharacterEditorPageState extends State<_CharacterEditorPage> {
+  final Map<String, dynamic> _voiceSettings = {
+    'model': 'mimo-v2.5-tts',
+    'voice': 'mimo_default',
+    'language': 'Chinese',
+    'format': 'wav',
+    'description': '',
+  };
+  final _voiceDescription = TextEditingController();
   String _avatarUrl = '';
   bool _avatarUploading = false;
   bool _saving = false;
@@ -849,6 +857,7 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
     _preferences.dispose();
     _location.dispose();
     _appearance.dispose();
+    _voiceDescription.dispose();
     super.dispose();
   }
 
@@ -869,6 +878,13 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
         'appearance': _appearance.text,
         'llmProfileId': _profileId,
         'contextLimit': 128000,
+        'voice':
+            {..._voiceSettings, 'description': _voiceDescription.text.trim()}
+              ..removeWhere(
+                (key, _) =>
+                    key == 'voice' &&
+                    _voiceSettings['model'] == 'mimo-v2.5-tts-voicedesign',
+              ),
       });
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop(saved);
@@ -1160,6 +1176,91 @@ class _CharacterEditorPageState extends State<_CharacterEditorPage> {
                                 onChanged: (value) =>
                                     setState(() => _profileId = value),
                               ),
+                      ),
+                      const SizedBox(height: 14),
+                      _section(
+                        context: context,
+                        icon: Icons.record_voice_over_outlined,
+                        title: '角色声音',
+                        description: '五项设置仅属于此角色。服务地址与 API 密钥在媒体服务中统一配置。',
+                        child: Column(
+                          children: [
+                            for (final entry
+                                in <String, (String, List<String>)>{
+                                  'model': (
+                                    '语音模型',
+                                    [
+                                      'mimo-v2.5-tts',
+                                      'mimo-v2.5-tts-voicedesign',
+                                    ],
+                                  ),
+                                  if (_voiceSettings['model'] ==
+                                      'mimo-v2.5-tts')
+                                    'voice': (
+                                      '预设音色',
+                                      [
+                                        'mimo_default',
+                                        '冰糖',
+                                        '茉莉',
+                                        '苏打',
+                                        '白桦',
+                                        'Mia',
+                                        'Chloe',
+                                        'Milo',
+                                        'Dean',
+                                      ],
+                                    ),
+                                  'language': (
+                                    'TTS 语言',
+                                    [
+                                      'Chinese',
+                                      'English',
+                                      'Japanese',
+                                      'Korean',
+                                      'auto',
+                                    ],
+                                  ),
+                                  'format': (
+                                    '音频格式',
+                                    ['wav', 'mp3', 'pcm', 'pcm16'],
+                                  ),
+                                }.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 14),
+                                child: DropdownButtonFormField<String>(
+                                  key: ValueKey('new-voice-${entry.key}'),
+                                  initialValue:
+                                      _voiceSettings[entry.key] as String,
+                                  isExpanded: true,
+                                  decoration: _inputDecoration(entry.value.$1),
+                                  items: entry.value.$2
+                                      .map(
+                                        (value) => DropdownMenuItem(
+                                          value: value,
+                                          child: Text(value),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: _saving
+                                      ? null
+                                      : (value) => setState(
+                                          () => _voiceSettings[entry.key] =
+                                              value!,
+                                        ),
+                                ),
+                              ),
+                            TextField(
+                              controller: _voiceDescription,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: _inputDecoration(
+                                '声音描述',
+                                hint: '声音设计模型必填；预设音色可选风格描述',
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1633,6 +1734,8 @@ class _CharacterVoicePageState extends State<_CharacterVoicePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const Text('此角色独立保存模型、音色、语言、格式和声音描述；服务地址与密钥在媒体服务中统一配置。'),
+            const SizedBox(height: 16),
             DropdownButtonFormField<String>(
               initialValue: _language,
               decoration: const InputDecoration(labelText: 'TTS 语言'),
@@ -2080,7 +2183,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                 subtitle: const Text('版本信息与 GitHub 更新'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const _AboutPage()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => const YaojingAboutPage(),
+                  ),
                 ),
               ),
               const SizedBox(height: 20),
@@ -2096,15 +2201,16 @@ class _SettingsPageState extends State<_SettingsPage> {
   );
 }
 
-class _AboutPage extends StatefulWidget {
-  const _AboutPage();
+class YaojingAboutPage extends StatefulWidget {
+  const YaojingAboutPage({super.key, this.checker});
+  final YaojingReleaseChecker? checker;
 
   @override
-  State<_AboutPage> createState() => _AboutPageState();
+  State<YaojingAboutPage> createState() => _YaojingAboutPageState();
 }
 
-class _AboutPageState extends State<_AboutPage> {
-  final _checker = YaojingReleaseChecker();
+class _YaojingAboutPageState extends State<YaojingAboutPage> {
+  late final _checker = widget.checker ?? YaojingReleaseChecker();
   String _version = '…';
   YaojingReleaseInfo? _release;
   bool _checking = true;
@@ -2126,6 +2232,7 @@ class _AboutPageState extends State<_AboutPage> {
     setState(() {
       _checking = true;
       _error = null;
+      _release = null;
     });
     try {
       final package = await PackageInfo.fromPlatform();
@@ -2134,7 +2241,13 @@ class _AboutPageState extends State<_AboutPage> {
       final release = await _checker.check(currentVersion: package.version);
       if (mounted) setState(() => _release = release);
     } catch (error) {
-      if (mounted) setState(() => _error = '无法检查 GitHub Release：$error');
+      if (mounted) {
+        setState(
+          () => _error = error is YaojingReleaseCheckException
+              ? error.toString()
+              : '暂时无法检查更新，请稍后重试，或手动查看 GitHub Release。',
+        );
+      }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -2204,15 +2317,17 @@ class _AboutPageState extends State<_AboutPage> {
               label: const Text('下载 / 更新'),
             ),
           ],
-          TextButton.icon(
-            onPressed: () => launchUrl(
-              Uri.parse(_release!.releaseUrl),
-              mode: LaunchMode.externalApplication,
-            ),
-            icon: const Icon(Icons.open_in_new),
-            label: const Text('查看 GitHub Release'),
-          ),
         ],
+        TextButton.icon(
+          onPressed: () => launchUrl(
+            Uri.parse(
+              _release?.releaseUrl ?? YaojingReleaseChecker.manualReleaseUrl,
+            ),
+            mode: LaunchMode.externalApplication,
+          ),
+          icon: const Icon(Icons.open_in_new),
+          label: const Text('查看 GitHub Release'),
+        ),
       ],
     ),
   );
