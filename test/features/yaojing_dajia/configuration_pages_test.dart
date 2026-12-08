@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:Kelivo/features/yaojing_dajia/configuration_editors.dart';
+import 'package:Kelivo/features/yaojing_dajia/configuration_page.dart';
 import 'package:Kelivo/features/yaojing_dajia/server_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,6 +58,27 @@ Future<void> open(WidgetTester tester, Widget page) async {
 }
 
 void main() {
+  testWidgets(
+    'inline configuration shares the context scroll and has no scaffold',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ConfigurationPage(
+                inline: true,
+                title: Text('Context settings'),
+                content: Text('Fields'),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(Scaffold), findsOneWidget);
+      expect(find.byType(SingleChildScrollView), findsOneWidget);
+      expect(find.text('Context settings'), findsOneWidget);
+    },
+  );
   testWidgets(
     'prompt loading is not retried concurrently and failure cannot save blank settings',
     (tester) async {

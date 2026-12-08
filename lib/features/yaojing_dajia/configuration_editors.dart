@@ -10,6 +10,7 @@ List<Map<String, dynamic>> _rows(dynamic value) => value is List
 class SelectionConfigurationPage extends StatefulWidget {
   const SelectionConfigurationPage({
     super.key,
+    this.onComplete,
     required this.title,
     required this.items,
     required this.onSave,
@@ -23,6 +24,7 @@ class SelectionConfigurationPage extends StatefulWidget {
   final bool multiple;
   final String saveLabel;
   final Future<Object?> Function(Set<String>) onSave;
+  final void Function(Object?)? onComplete;
   @override
   State<SelectionConfigurationPage> createState() =>
       _SelectionConfigurationPageState();
@@ -42,7 +44,11 @@ class _SelectionConfigurationPageState
     try {
       final result = await widget.onSave({..._selected});
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context, result);
+        if (widget.onComplete != null) {
+          widget.onComplete!(result);
+        } else {
+          Navigator.pop(context, result);
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -53,6 +59,7 @@ class _SelectionConfigurationPageState
 
   @override
   Widget build(BuildContext context) => ConfigurationPage(
+    inline: widget.onComplete != null,
     title: Text(widget.title),
     content: Column(
       children: [
@@ -80,7 +87,15 @@ class _SelectionConfigurationPageState
     ),
     actions: [
       TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context),
+        onPressed: _saving
+            ? null
+            : () {
+                if (widget.onComplete != null) {
+                  widget.onComplete!(null);
+                } else {
+                  Navigator.pop(context);
+                }
+              },
         child: const Text('取消'),
       ),
       FilledButton(
@@ -170,11 +185,13 @@ class _ImagePromptEditorPageState extends State<ImagePromptEditorPage> {
 class CharacterPromptEditorPage extends StatefulWidget {
   const CharacterPromptEditorPage({
     super.key,
+    this.onComplete,
     required this.api,
     required this.character,
   });
   final YaojingServerApi api;
   final Map<String, dynamic> character;
+  final void Function(bool?)? onComplete;
   @override
   State<CharacterPromptEditorPage> createState() =>
       _CharacterPromptEditorPageState();
@@ -218,7 +235,11 @@ class _CharacterPromptEditorPageState extends State<CharacterPromptEditorPage> {
       );
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         widget.character.addAll(result);
-        Navigator.pop(context, true);
+        if (widget.onComplete != null) {
+          widget.onComplete!(true);
+        } else {
+          Navigator.pop(context, true);
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -229,6 +250,7 @@ class _CharacterPromptEditorPageState extends State<CharacterPromptEditorPage> {
 
   @override
   Widget build(BuildContext context) => ConfigurationPage(
+    inline: widget.onComplete != null,
     title: const Text('人设提示词与高级设置'),
     content: Form(
       key: _form,
@@ -273,7 +295,15 @@ class _CharacterPromptEditorPageState extends State<CharacterPromptEditorPage> {
     ),
     actions: [
       TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context),
+        onPressed: _saving
+            ? null
+            : () {
+                if (widget.onComplete != null) {
+                  widget.onComplete!(null);
+                } else {
+                  Navigator.pop(context);
+                }
+              },
         child: const Text('取消'),
       ),
       FilledButton(

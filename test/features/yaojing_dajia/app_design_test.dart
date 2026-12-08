@@ -156,6 +156,63 @@ void main() {
     });
   }
 
+  for (final scale in [1.0, 2.0]) {
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      testWidgets(
+        'settings workspace renders phone ${brightness.name} scale $scale',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(390, 844);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          tester.platformDispatcher.platformBrightnessTestValue = brightness;
+          addTearDown(() {
+            tester.view.reset();
+            tester.platformDispatcher.clearTextScaleFactorTestValue();
+            tester.platformDispatcher.clearPlatformBrightnessTestValue();
+          });
+          await openApp(tester);
+          await tester.tap(find.text('设置').last);
+          await tester.pumpAndSettle();
+          Future<void> capture(String state) async {
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            if (visualFont != null) {
+              await expectLater(
+                find.byKey(const ValueKey('visual-capture')),
+                matchesGoldenFile(
+                  '$captureDir/settings-$state-${brightness.name}-${scale.toInt()}x.png',
+                ),
+              );
+            }
+          }
+
+          await capture('overview');
+          await tester.tap(find.text('我的模型'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('配置名称'));
+          await capture('connection');
+          await tester.ensureVisible(find.text('配置此模型'));
+          await tester.tap(find.text('配置此模型'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('启用优先级系统提示词'));
+          await capture('prompt');
+          tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('保存模型提示词'));
+          expect(find.text('保存模型提示词').hitTestable(), findsOneWidget);
+          await capture('keyboard');
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.ensureVisible(find.text('媒体服务配置'));
+          await tester.tap(find.text('媒体服务配置'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('图片生成 · Latent'));
+          await capture('media');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   testWidgets('narrow light and dark phone renders stay usable at large text', (
     tester,
   ) async {

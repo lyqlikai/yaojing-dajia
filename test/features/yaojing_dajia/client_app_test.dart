@@ -325,6 +325,8 @@ void main() {
       await _openMemories(tester, server);
       await tester.tap(find.byTooltip('新增记忆'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('请输入 1–8000 字的记忆。'), findsOneWidget);
@@ -335,6 +337,8 @@ void main() {
       );
       await tester.tap(find.widgetWithText(SwitchListTile, '置顶'));
       server.failWrite = true;
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('Write unavailable'), findsOneWidget);
@@ -346,6 +350,8 @@ void main() {
         '  Remember tea  ',
       );
       server.failWrite = false;
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
 
@@ -386,6 +392,8 @@ void main() {
 
         await selectScope(scope == 'private' ? '私聊' : '群聊');
         if (scope != 'private') {
+          await tester.ensureVisible(find.text('保存'));
+          await tester.pumpAndSettle();
           await tester.tap(find.text('保存'));
           await tester.pumpAndSettle();
           expect(find.text('请选择所属群聊。'), findsOneWidget);
@@ -419,6 +427,8 @@ void main() {
           );
           expect(find.text('共享记忆会用于该数字人的所有对话。'), findsOneWidget);
         }
+        await tester.ensureVisible(find.text('保存'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
         expect(server.writes.single['body'], {
@@ -466,6 +476,8 @@ void main() {
           await tester.tap(find.text('共享').last);
           await tester.pumpAndSettle();
         }
+        await tester.ensureVisible(find.text('保存'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
         expect(server.writes.single, {
@@ -666,6 +678,8 @@ void main() {
       await tester.enterText(find.byType(TextFormField), 'Delayed save');
       final pending = Completer<http.Response>();
       server.nextWrite = pending;
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pump();
       await tester.binding.handlePopRoute();
@@ -687,6 +701,8 @@ void main() {
       await tester.pumpAndSettle();
       final pending = Completer<http.Response>();
       server.nextWrite = pending;
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pump();
       await tester.binding.handlePopRoute();
@@ -990,6 +1006,8 @@ void main() {
     await tester.pumpWidget(YaojingDajiaApp(api: api));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('账户与关于'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('退出登录'), 250);
     await tester.tap(find.text('退出登录'));
@@ -1380,17 +1398,26 @@ void main() {
     await tester.tap(find.text('媒体服务配置'));
     await tester.pumpAndSettle();
     expect(find.text('媒体服务配置'), findsOneWidget);
-    await tester.tap(find.text('图片生成 · Latent'));
+    final latent = find.ancestor(
+      of: find.text('图片生成 · Latent'),
+      matching: find.byType(Card),
+    );
+    final url = find.descendant(
+      of: latent,
+      matching: find.widgetWithText(TextField, 'Base URL'),
+    );
+    final key = find.descendant(
+      of: latent,
+      matching: find.widgetWithText(TextField, 'API Key'),
+    );
+    await tester.ensureVisible(url);
+    await tester.enterText(url, 'https://latent.moe');
+    await tester.ensureVisible(key);
+    await tester.enterText(key, 'test-latent-key');
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Base URL'),
-      'https://latent.moe',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'API Key'),
-      'test-latent-key',
-    );
-    await tester.tap(find.text('保存'));
+    final save = find.descendant(of: latent, matching: find.text('保存媒体配置'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
     await tester.pumpAndSettle();
 
     expect(savedConfig, {
@@ -1447,6 +1474,8 @@ void main() {
         find.widgetWithText(TextField, '声音描述'),
         'Only this fairy',
       );
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(created?['voice'], {
@@ -1475,6 +1504,8 @@ void main() {
       find.widgetWithText(TextFormField, '名称'),
       'Recovery fairy',
     );
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.text('新建数字人'), findsOneWidget);
@@ -1510,22 +1541,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.add));
+      await tester.tap(find.text('新增 LLM API'));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextField, '配置名称'),
-        'Fresh profile',
-      );
+      Future<void> fill(String label, String value) async {
+        final field = find.widgetWithText(TextField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+
+      await fill('配置名称', 'Fresh profile');
       expect(find.byType(AlertDialog), findsNothing);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Base URL'),
-        'https://api.example.com/v1',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextField, 'API Key（仅发送至服务器）'),
-        'test-key',
-      );
-      await tester.tap(find.text('保存'));
+      await fill('Base URL', 'https://api.example.com/v1');
+      await fill('API Key', 'test-key');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('保存 API 配置'));
+      await tester.tap(find.text('保存 API 配置'));
       await tester.pumpAndSettle();
       expect(created, isTrue);
       await tester.tap(find.text('数字人').last);
@@ -1611,6 +1641,8 @@ void main() {
       await tester.tap(find.byIcon(Icons.person_add_alt_1));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('请为数字人填写名称。'), findsOneWidget);
@@ -1623,6 +1655,8 @@ void main() {
         'Narrow fairy',
       );
       tester.testTextInput.hide();
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
 
@@ -1671,6 +1705,8 @@ void main() {
       find.widgetWithText(TextField, '名称'),
       'No-model fairy',
     );
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
@@ -1711,6 +1747,8 @@ void main() {
         'New character',
       );
       await tester.enterText(find.widgetWithText(TextField, '所在地'), 'Shanghai');
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
 
@@ -1803,6 +1841,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新建数字人'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '名称'), 'Draft fairy');
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(saved?['name'], 'Draft fairy');
@@ -1851,14 +1891,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView).last, const Offset(0, -200));
+      await tester.tap(find.text(savedProfile['name'] as String));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('获取模型列表'));
+      await tester.ensureVisible(find.text('获取模型列表'));
+      await tester.tap(find.text('获取模型列表'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
+      await tester.ensureVisible(find.text('new-model'));
       await tester.tap(find.text('new-model'));
       await tester.pumpAndSettle();
-      expect(find.text('模型高级提示词'), findsOneWidget);
+      expect(find.text('启用优先级系统提示词'), findsOneWidget);
       await tester.ensureVisible(find.text('设为默认模型'));
       await tester.tap(find.text('设为默认模型'));
       await tester.pumpAndSettle();
@@ -1989,7 +2031,8 @@ void main() {
       await tester.tap(find.text('语音语言与音色'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.widgetWithText(AppBar, 'Fairy · 语音设置'), findsOneWidget);
+      expect(find.text('Fairy · 语音设置'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Fairy · 记忆'), findsOneWidget);
       expect(
         find.text('此角色独立保存模型、音色、语言、格式和声音描述；服务地址与密钥在媒体服务中统一配置。'),
         findsOneWidget,
@@ -2001,6 +2044,8 @@ void main() {
       await tester.tap(find.text('mimo_default'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mia').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('保存'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
@@ -2063,6 +2108,8 @@ void main() {
       expect(find.text('Stored design'), findsOneWidget);
       expect(find.text('预设音色'), findsNothing);
       await tester.enterText(find.byType(TextField).last, 'Edited design');
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Voice write unavailable'), findsOneWidget);

@@ -12,6 +12,7 @@ import 'configuration_page.dart';
 import 'configuration_editors.dart';
 import 'release_checker.dart';
 import 'server_api.dart';
+import 'settings_workspace.dart';
 
 List<Map<String, dynamic>> _items(dynamic value) => value is List
     ? value
@@ -1445,6 +1446,24 @@ class _MemoriesPage extends StatefulWidget {
 
 class _MemoriesPageState extends State<_MemoriesPage> {
   int _loadRevision = 0;
+  final Map<String, Widget> _editors = {};
+  String? _activeEditor;
+  void _showEditor(String id, Widget Function() create) {
+    setState(() {
+      _editors.putIfAbsent(id, create);
+      _activeEditor = id;
+    });
+  }
+
+  void _closeEditor(String id, {bool reload = false}) {
+    if (!mounted) return;
+    setState(() {
+      if (_activeEditor == id) _activeEditor = null;
+      _editors.remove(id);
+    });
+    if (reload) _load();
+  }
+
   late bool _memoryEnabled = widget.character['memoryEnabled'] != false;
   bool _busy = false;
   List<Map<String, dynamic>> _memories = [];
@@ -1543,35 +1562,30 @@ class _MemoriesPageState extends State<_MemoriesPage> {
       if (!profiles.any((profile) => profile['id']?.toString() == selected)) {
         selected = profiles.first['id']?.toString();
       }
-      final profileId = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          builder: (_) => SelectionConfigurationPage(
-            title: '关联 LLM API 配置',
-            items: profiles,
-            initial: {if (selected != null) selected},
-            saveLabel: '关联',
-            onSave: (ids) async {
-              final id = ids.single;
-              await widget.api.put(
-                '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
-                {'llmProfileId': id},
-              );
-              return id;
-            },
-          ),
+      _showEditor(
+        'profile',
+        () => SelectionConfigurationPage(
+          title: '关联 LLM API 配置',
+          items: profiles,
+          initial: {if (selected != null) selected},
+          saveLabel: '关联',
+          onComplete: (value) => _closeEditor('profile'),
+          onSave: (ids) async {
+            final id = ids.single;
+            await widget.api.put(
+              '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+              {'llmProfileId': id},
+            );
+            if (mounted) {
+              widget.character['llmProfileId'] = id;
+              widget.character['llmProfileName'] = profiles.firstWhere(
+                (p) => p['id']?.toString() == id,
+              )['name'];
+            }
+            return id;
+          },
         ),
       );
-      if (!mounted || profileId == null) return;
-      widget.character['llmProfileId'] = profileId;
-      widget.character['llmProfileName'] = profiles.firstWhere(
-        (profile) => profile['id']?.toString() == profileId,
-      )['name'];
-      if (mounted) {
-        setState(() {});
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('LLM API 配置已关联。')));
-      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -1587,20 +1601,15 @@ class _MemoriesPageState extends State<_MemoriesPage> {
         '/characters/${Uri.encodeComponent(widget.character['id'].toString())}/voice',
       );
       if (!mounted) return;
-      final saved = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => _CharacterVoicePage(
-            api: widget.api,
-            character: widget.character,
-            settings: current,
-          ),
+      _showEditor(
+        'voice',
+        () => _CharacterVoicePage(
+          api: widget.api,
+          character: widget.character,
+          settings: current,
+          onComplete: (_) => _closeEditor('voice'),
         ),
       );
-      if (mounted && saved == true) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('该数字人的语音设置已保存。')));
-      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -1611,17 +1620,18 @@ class _MemoriesPageState extends State<_MemoriesPage> {
   }
 
   Future<void> _edit([Map<String, dynamic>? memory]) async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => _MemoryEditor(
-          api: widget.api,
-          path: _path,
-          conversations: _conversations,
-          memory: memory,
-        ),
+    final id = 'memory-${memory?['id'] ?? 'new'}';
+    _showEditor(
+      id,
+      () => _MemoryEditor(
+        key: ValueKey(id),
+        api: widget.api,
+        path: _path,
+        conversations: _conversations,
+        memory: memory,
+        onComplete: (saved) => _closeEditor(id, reload: saved == true),
       ),
     );
-    if (mounted && saved == true) await _load();
   }
 
   Future<void> _pin(Map<String, dynamic> memory) => _mutate(() async {
@@ -1688,110 +1698,135 @@ class _MemoriesPageState extends State<_MemoriesPage> {
         ),
       ],
     ),
-    body: Column(
-      children: [
-        SwitchListTile(
-          title: const Text('启用记忆'),
-          subtitle: const Text('关闭后不向模型提供记忆；已有记忆仍保留。'),
-          value: _memoryEnabled,
-          onChanged: _loading || _busy ? null : _setEnabled,
-        ),
-        ListTile(
-          dense: true,
-          title: const Text('人设提示词'),
-          leading: SizedBox(
-            width: 92,
-            child: CharacterAvatarEditor(
-              api: widget.api,
-              compact: true,
-              url: widget.character['avatarUrl'],
-              onChanged: (url) async {
-                final result = await widget.api.put(
-                  '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
-                  {'avatarUrl': url},
-                );
-                if (mounted) {
-                  setState(
-                    () => widget.character['avatarUrl'] = result['avatarUrl'],
-                  );
-                }
-              },
+    body: PopScope(
+      canPop: _activeEditor == null,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && mounted) setState(() => _activeEditor = null);
+      },
+      child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: Column(
+          children: [
+            SwitchListTile(
+              title: const Text('启用记忆'),
+              subtitle: const Text('关闭后不向模型提供记忆；已有记忆仍保留。'),
+              value: _memoryEnabled,
+              onChanged: _loading || _busy ? null : _setEnabled,
             ),
-          ),
-          onTap: () async {
-            final saved = await Navigator.of(context).push<bool>(
-              MaterialPageRoute(
-                builder: (_) => CharacterPromptEditorPage(
+            ListTile(
+              dense: true,
+              title: const Text('人设提示词'),
+              leading: SizedBox(
+                width: 92,
+                child: CharacterAvatarEditor(
                   api: widget.api,
-                  character: widget.character,
+                  compact: true,
+                  url: widget.character['avatarUrl'],
+                  onChanged: (url) async {
+                    final result = await widget.api.put(
+                      '/characters/${Uri.encodeComponent(widget.character['id'].toString())}',
+                      {'avatarUrl': url},
+                    );
+                    if (mounted) {
+                      setState(
+                        () =>
+                            widget.character['avatarUrl'] = result['avatarUrl'],
+                      );
+                    }
+                  },
                 ),
               ),
-            );
-            if (saved == true && mounted) setState(() {});
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.cloud_outlined),
-          title: const Text('LLM API 配置'),
-          subtitle: Text(
-            widget.character['llmProfileName']?.toString() ?? '未关联，可稍后设置',
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _associateLlmProfile,
-        ),
-        ListTile(
-          leading: const Icon(Icons.record_voice_over_outlined),
-          title: const Text('语音语言与音色'),
-          subtitle: const Text('单独配置该数字人的 TTS 语言、音色和风格'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _editVoice,
-        ),
-        if (_error != null)
-          MaterialBanner(
-            content: Text(_error!),
-            actions: [TextButton(onPressed: _load, child: const Text('重试'))],
-          ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _memories.isEmpty
-              ? Center(child: Text(_error == null ? '暂无记忆。' : '无法加载记忆，请重试。'))
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView.builder(
-                    itemCount: _memories.length,
-                    itemBuilder: (context, index) {
-                      final memory = _memories[index];
-                      return ListTile(
-                        onTap: _busy ? null : () => _edit(memory),
-                        title: Text(memory['content']?.toString() ?? ''),
-                        subtitle: Text(_scopeLabel(memory)),
-                        leading: IconButton(
-                          tooltip: memory['pinned'] == true ? '取消置顶' : '置顶',
-                          onPressed: _busy ? null : () => _pin(memory),
-                          icon: Icon(
-                            memory['pinned'] == true
-                                ? Icons.push_pin
-                                : Icons.push_pin_outlined,
-                          ),
-                        ),
-                        trailing: IconButton(
-                          tooltip: '删除记忆',
-                          onPressed: _busy ? null : () => _delete(memory),
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                      );
-                    },
-                  ),
+              onTap: () => _showEditor(
+                'persona',
+                () => CharacterPromptEditorPage(
+                  api: widget.api,
+                  character: widget.character,
+                  onComplete: (_) => _closeEditor('persona'),
                 ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cloud_outlined),
+              title: const Text('LLM API 配置'),
+              subtitle: Text(
+                widget.character['llmProfileName']?.toString() ?? '未关联，可稍后设置',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _associateLlmProfile,
+            ),
+            ListTile(
+              leading: const Icon(Icons.record_voice_over_outlined),
+              title: const Text('语音语言与音色'),
+              subtitle: const Text('单独配置该数字人的 TTS 语言、音色和风格'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _editVoice,
+            ),
+            if (_error != null)
+              MaterialBanner(
+                content: Text(_error!),
+                actions: [
+                  TextButton(onPressed: _load, child: const Text('重试')),
+                ],
+              ),
+            for (final editor in _editors.entries)
+              Offstage(
+                key: ValueKey(editor.key),
+                offstage: _activeEditor != editor.key,
+                child: editor.value,
+              ),
+            if (_editors.isNotEmpty)
+              TextButton(
+                onPressed: () => setState(() => _activeEditor = null),
+                child: const Text('收起编辑区（保留草稿）'),
+              ),
+            SizedBox(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _memories.isEmpty
+                  ? Center(
+                      child: Text(_error == null ? '暂无记忆。' : '无法加载记忆，请重试。'),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _memories.length,
+                        itemBuilder: (context, index) {
+                          final memory = _memories[index];
+                          return ListTile(
+                            onTap: _busy ? null : () => _edit(memory),
+                            title: Text(memory['content']?.toString() ?? ''),
+                            subtitle: Text(_scopeLabel(memory)),
+                            leading: IconButton(
+                              tooltip: memory['pinned'] == true ? '取消置顶' : '置顶',
+                              onPressed: _busy ? null : () => _pin(memory),
+                              icon: Icon(
+                                memory['pinned'] == true
+                                    ? Icons.push_pin
+                                    : Icons.push_pin_outlined,
+                              ),
+                            ),
+                            trailing: IconButton(
+                              tooltip: '删除记忆',
+                              onPressed: _busy ? null : () => _delete(memory),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
 }
 
 class _CharacterVoicePage extends StatefulWidget {
   const _CharacterVoicePage({
+    this.onComplete,
     required this.api,
     required this.character,
     required this.settings,
@@ -1801,6 +1836,7 @@ class _CharacterVoicePage extends StatefulWidget {
   final Map<String, dynamic> character;
   final Map<String, dynamic> settings;
 
+  final void Function(bool?)? onComplete;
   @override
   State<_CharacterVoicePage> createState() => _CharacterVoicePageState();
 }
@@ -1839,7 +1875,11 @@ class _CharacterVoicePageState extends State<_CharacterVoicePage> {
         },
       );
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context, true);
+        if (widget.onComplete != null) {
+          widget.onComplete!(true);
+        } else {
+          Navigator.pop(context, true);
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -1850,6 +1890,7 @@ class _CharacterVoicePageState extends State<_CharacterVoicePage> {
 
   @override
   Widget build(BuildContext context) => ConfigurationPage(
+    inline: widget.onComplete != null,
     title: Text('${widget.character['name'] ?? '数字人'} · 语音设置'),
     content: SizedBox(
       width: 440,
@@ -1956,7 +1997,15 @@ class _CharacterVoicePageState extends State<_CharacterVoicePage> {
     ),
     actions: [
       TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context),
+        onPressed: _saving
+            ? null
+            : () {
+                if (widget.onComplete != null) {
+                  widget.onComplete!(null);
+                } else {
+                  Navigator.pop(context);
+                }
+              },
         child: const Text('取消'),
       ),
       FilledButton(
@@ -1969,6 +2018,8 @@ class _CharacterVoicePageState extends State<_CharacterVoicePage> {
 
 class _MemoryEditor extends StatefulWidget {
   const _MemoryEditor({
+    super.key,
+    this.onComplete,
     required this.api,
     required this.path,
     required this.conversations,
@@ -1979,6 +2030,7 @@ class _MemoryEditor extends StatefulWidget {
   final List<Map<String, dynamic>> conversations;
   final Map<String, dynamic>? memory;
 
+  final void Function(bool?)? onComplete;
   @override
   State<_MemoryEditor> createState() => _MemoryEditorState();
 }
@@ -2028,7 +2080,11 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       }
       // A popped route stays mounted during its reverse animation.
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context, true);
+        if (widget.onComplete != null) {
+          widget.onComplete!(true);
+        } else {
+          Navigator.pop(context, true);
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -2039,6 +2095,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
 
   @override
   Widget build(BuildContext context) => ConfigurationPage(
+    inline: widget.onComplete != null,
     title: Text(widget.memory == null ? '新增记忆' : '编辑记忆'),
     content: SizedBox(
       width: 500,
@@ -2135,7 +2192,15 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     ),
     actions: [
       TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context),
+        onPressed: _saving
+            ? null
+            : () {
+                if (widget.onComplete != null) {
+                  widget.onComplete!(null);
+                } else {
+                  Navigator.pop(context);
+                }
+              },
         child: const Text('取消'),
       ),
       FilledButton(
@@ -2155,177 +2220,17 @@ class _SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<_SettingsPage> {
-  List<Map<String, dynamic>> _profiles = [];
-  bool _loading = true;
-  String? _error;
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final result = await widget.api.get('/llm-api-profiles');
-      if (mounted) {
-        setState(() {
-          _profiles = _items(result['items']);
-          _error = null;
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _addProfile([Map<String, dynamic>? profile]) async {
-    final saved = await Navigator.of(context).push<Map<String, dynamic>>(
-      MaterialPageRoute(
-        builder: (_) => LlmProfileEditorPage(api: widget.api, profile: profile),
-      ),
-    );
-    if (!mounted || saved == null) return;
-    await _load();
-  }
-
-  Future<void> _models(Map<String, dynamic> profile) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => LlmModelsPage(api: widget.api, profile: profile),
-      ),
-    );
-    if (mounted) await _load();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('设置')),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-            children: [
-              const _PageIntro(
-                icon: Icons.tune_outlined,
-                title: '服务与设置',
-                subtitle: '管理连接、模型与媒体服务，保持你的对话随时就绪。',
-              ),
-              const SizedBox(height: 18),
-              Card(
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 8,
-                  ),
-                  leading: CircleAvatar(
-                    backgroundColor: Theme.of(
-                      context,
-                    ).colorScheme.primaryContainer,
-                    child: Icon(
-                      Icons.dns_outlined,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                  title: const Text('服务器'),
-                  subtitle: Text(widget.api.baseUrl ?? '未设置'),
-                  trailing: const Icon(Icons.verified_user_outlined),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                child: Text(
-                  '服务配置',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  leading: const Icon(Icons.perm_media_outlined),
-                  title: const Text('媒体服务配置'),
-                  subtitle: const Text('Latent 图片生成 · MiMo 语音合成'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _MediaConfigsPage(api: widget.api),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  leading: const Icon(Icons.cloud_outlined),
-                  title: const Text('LLM API 配置'),
-                  subtitle: const Text('密钥只保存在服务器端'),
-                  trailing: IconButton(
-                    tooltip: '新增 LLM API',
-                    onPressed: _addProfile,
-                    icon: const Icon(Icons.add),
-                  ),
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              ..._profiles.map(
-                (profile) => Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.cloud_outlined),
-                    onTap: () => _addProfile(profile),
-                    title: Text(profile['name']?.toString() ?? ''),
-                    subtitle: Text(
-                      '${profile['baseUrl'] ?? ''}\n${profile['defaultModel'] ?? ''} · ${profile['hasApiKey'] == true ? '密钥已保存' : '缺少密钥'}',
-                    ),
-                    isThreeLine: true,
-                    trailing: IconButton(
-                      tooltip: '获取模型列表',
-                      icon: const Icon(Icons.refresh),
-                      onPressed: () => _models(profile),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: const Text('关于妖精打架'),
-                subtitle: const Text('版本信息与 GitHub 更新'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const YaojingAboutPage(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  await widget.onLogout();
-                },
-                icon: const Icon(Icons.logout),
-                label: const Text('退出登录'),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => SettingsWorkspace(
+    api: widget.api,
+    onLogout: widget.onLogout,
+    about: const YaojingAboutPage(inline: true),
   );
 }
 
 class YaojingAboutPage extends StatefulWidget {
-  const YaojingAboutPage({super.key, this.checker});
+  const YaojingAboutPage({super.key, this.checker, this.inline = false});
+  final bool inline;
   final YaojingReleaseChecker? checker;
 
   @override
@@ -2336,13 +2241,19 @@ class _YaojingAboutPageState extends State<YaojingAboutPage> {
   late final _checker = widget.checker ?? YaojingReleaseChecker();
   String _version = '…';
   YaojingReleaseInfo? _release;
-  bool _checking = true;
+  late bool _checking = !widget.inline;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _checkLatest();
+    if (widget.inline) {
+      PackageInfo.fromPlatform().then((package) {
+        if (mounted) setState(() => _version = package.version);
+      });
+    } else {
+      _checkLatest();
+    }
   }
 
   @override
@@ -2392,19 +2303,9 @@ class _YaojingAboutPageState extends State<YaojingAboutPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('关于'),
-      actions: [
-        IconButton(
-          tooltip: '检查更新',
-          onPressed: _checking ? null : _checkLatest,
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(24),
+  Widget build(BuildContext context) {
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Icon(Icons.auto_awesome, size: 56),
         const SizedBox(height: 12),
@@ -2452,223 +2353,34 @@ class _YaojingAboutPageState extends State<YaojingAboutPage> {
           label: const Text('查看 GitHub Release'),
         ),
       ],
-    ),
-  );
-}
-
-class _MediaConfigsPage extends StatefulWidget {
-  const _MediaConfigsPage({required this.api});
-  final YaojingServerApi api;
-
-  @override
-  State<_MediaConfigsPage> createState() => _MediaConfigsPageState();
-}
-
-class _MediaConfigsPageState extends State<_MediaConfigsPage> {
-  List<Map<String, dynamic>> _configs = [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final result = await widget.api.get('/media-configs');
-      if (mounted) {
-        setState(() {
-          _configs = _items(result['items']);
-          _error = null;
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _edit(String provider) async {
-    final current = _configs.firstWhere(
-      (item) => item['provider'] == provider,
-      orElse: () => {'provider': provider},
     );
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => _MediaConfigPage(api: widget.api, config: current),
-      ),
-    );
-    if (mounted && saved == true) await _load();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('媒体服务配置'),
-      actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
-    ),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : ListView(
-            padding: const EdgeInsets.all(12),
-            children: [
-              if (_error != null)
-                MaterialBanner(
-                  content: Text(_error!),
-                  actions: [
-                    TextButton(onPressed: _load, child: const Text('重试')),
-                  ],
-                ),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.image_outlined),
-                  title: const Text('图片生成 · Latent'),
-                  subtitle: Text(
-                    _configs.firstWhere(
-                              (item) => item['provider'] == 'latent',
-                              orElse: () => const <String, dynamic>{},
-                            )['hasApiKey'] ==
-                            true
-                        ? 'API 密钥已保存在服务器'
-                        : '尚未配置 API 密钥',
-                  ),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: () => _edit('latent'),
-                ),
-              ),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.record_voice_over_outlined),
-                  title: const Text('语音合成 · MiMo'),
-                  subtitle: Text(
-                    _configs.firstWhere(
-                              (item) => item['provider'] == 'mimo',
-                              orElse: () => const <String, dynamic>{},
-                            )['hasApiKey'] ==
-                            true
-                        ? 'API 密钥已保存在服务器'
-                        : '尚未配置 API 密钥',
-                  ),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: () => _edit('mimo'),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Text('密钥仅发送到你的服务器并由服务器加密保存。'),
-              ),
-            ],
+    if (widget.inline) {
+      return ConfigurationPage(
+        inline: true,
+        title: const Text('关于妖精打架'),
+        content: content,
+        actions: [
+          OutlinedButton(
+            onPressed: _checking ? null : _checkLatest,
+            child: const Text('检查更新'),
           ),
-  );
-}
-
-class _MediaConfigPage extends StatefulWidget {
-  const _MediaConfigPage({required this.config, required this.api});
-  final YaojingServerApi api;
-  final Map<String, dynamic> config;
-
-  @override
-  State<_MediaConfigPage> createState() => _MediaConfigPageState();
-}
-
-class _MediaConfigPageState extends State<_MediaConfigPage> {
-  final _form = GlobalKey<FormState>();
-  late final _baseUrl = TextEditingController(
-    text:
-        widget.config['baseUrl']?.toString() ??
-        (widget.config['provider'] == 'mimo'
-            ? 'https://api.xiaomimimo.com/v1'
-            : 'https://latent.moe'),
-  );
-  final _apiKey = TextEditingController();
-  String? _error;
-  bool _saving = false;
-  bool get _latent => widget.config['provider'] == 'latent';
-
-  @override
-  void dispose() {
-    _baseUrl.dispose();
-    _apiKey.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.api.put('/media-configs/${widget.config['provider']}', {
-        'baseUrl': _baseUrl.text.trim(),
-        if (_apiKey.text.trim().isNotEmpty) 'apiKey': _apiKey.text.trim(),
-      });
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context, true);
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _saving = false);
+        ],
+      );
     }
-  }
-
-  @override
-  Widget build(BuildContext context) => ConfigurationPage(
-    title: Text(_latent ? '图片生成 · Latent' : '语音合成 · MiMo'),
-    content: SizedBox(
-      width: 480,
-      child: SingleChildScrollView(
-        child: Form(
-          key: _form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _baseUrl,
-                enabled: !_saving,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(labelText: 'Base URL'),
-                validator: (value) =>
-                    value == null || !value.startsWith('https://')
-                    ? '请输入 HTTPS 地址。'
-                    : null,
-              ),
-              TextField(
-                controller: _apiKey,
-                enabled: !_saving,
-                obscureText: true,
-                decoration: InputDecoration(
-                  labelText: 'API Key',
-                  helperText: widget.config['hasApiKey'] == true
-                      ? '留空以保留当前密钥'
-                      : '请填写服务商密钥',
-                ),
-              ),
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-            ],
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('关于'),
+        actions: [
+          IconButton(
+            tooltip: '检查更新',
+            onPressed: _checking ? null : _checkLatest,
+            icon: const Icon(Icons.refresh),
           ),
-        ),
+        ],
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: _saving ? null : () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? '保存中…' : '保存'),
-      ),
-    ],
-  );
+      body: ListView(padding: const EdgeInsets.all(24), children: [content]),
+    );
+  }
 }
 
 class _StatsPage extends StatefulWidget {

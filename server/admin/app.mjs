@@ -1,6 +1,20 @@
 import { schemas, payload } from "./forms.mjs";
 const root = document.querySelector("#app");
-const state = { session: null, dirty: false, drafts: new Map(), route: 0 };
+const state = { session: null, dirty: false, drafts: new Map(), route: 0,
+  section: "characters", selected: {}, scope: "", fieldId: 0 };
+// Switching is modeless and explicit. Secret drafts never leave this tab's memory.
+function choose(change) {
+  const host = document.querySelector('#switch-choice');
+  if (!state.drafts.size) { change(); render(); return; }
+  host.replaceChildren(el('p', {}, '有未保存的更改。切换前请选择：'),
+    btn('保留草稿并切换', () => { host.replaceChildren(); change(); render(); }),
+    btn('放弃当前区域草稿并切换', () => {
+      for (const key of state.drafts.keys()) if (key.startsWith(state.scope + ':')) state.drafts.delete(key);
+      host.replaceChildren(); change(); render();
+    }), btn('继续编辑', () => host.replaceChildren()));
+  host.scrollIntoView({block:'center'});
+}
+function selectItem(section, id) { choose(() => { state.selected[section] = id; }); }
 const enc = encodeURIComponent;
 function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
@@ -79,6 +93,8 @@ function privateMedia(path) {
     : null;
 }
 function heading(title, description, action) {
+  if (document.querySelector('#settings-pane'))
+    return el('header', {class:'pagehead sectionhead'}, el('div', {}, el('h2', {}, title), el('p', {}, description)), action);
   return el(
     "header",
     { class: "pagehead" },
@@ -233,9 +249,7 @@ function shell(section) {
     "nav",
     { class: "nav", "aria-label": "配置模块" },
     sections.map(([id, label]) =>
-      link([navIcon(id), label], "/" + id, {
-        "aria-current": id === section ? "page" : null,
-      }),
+      el("button", {type:"button", "aria-current": id === section ? "page" : null, onClick: () => choose(() => { state.section = id; history.replaceState(null, '', '#/settings'); })}, navIcon(id), label),
     ),
   );
   const identity = el(
@@ -280,7 +294,7 @@ function shell(section) {
   return main;
 }
 function fieldInput(f, value, options = {}) {
-  const id = "f-" + f.key;
+  const id = "f-" + (++state.fieldId) + "-" + f.key;
   const wrap = el("div", {
     class:
       "field" +
@@ -379,11 +393,12 @@ function editor({
   method = editing ? "PUT" : "POST",
   onSaved,
   options = {},
-  key = location.hash,
+  key = state.scope + ":" + schema.map(f => f.key).join(","),
+  saveLabel = "保存更改",
   transform = (x) => x,
   extra,
 }) {
-  const form = el("form");
+  const form = el("form", {"aria-label": saveLabel});
   const cached = state.drafts.get(key);
   const values = cached || initial;
   const fields = el("div", { class: "fields" });
@@ -407,7 +422,7 @@ function editor({
     cached ? "有未保存的草稿" : "更改后请保存",
   );
   const error = el("p", { class: "error", role: "alert" });
-  const save = el("button", { type: "submit", class: "primary" }, "保存更改");
+  const save = el("button", { type: "submit", class: "primary" }, saveLabel);
   const read = () => {
     const data = new FormData(form),
       v = {};
@@ -429,7 +444,7 @@ function editor({
   form.addEventListener("change", keep);
   const cancel = btn("取消更改", () => {
     state.drafts.delete(key);
-    state.dirty = false;
+    state.dirty = state.drafts.size > 0;
     render();
   });
   form.append(fields);
@@ -465,8 +480,8 @@ function editor({
     try {
       const result = await write(path, body, method);
       state.drafts.delete(key);
-      state.dirty = false;
-      if (location.hash === key) {
+      state.dirty = state.drafts.size > 0;
+      if (form.isConnected) {
         toast("已保存");
         await onSaved?.(result);
         if (!onSaved) await render();
@@ -476,7 +491,7 @@ function editor({
       status.textContent = "保存失败 · 草稿已保留，可直接重试";
     } finally {
       save.disabled = cancel.disabled = false;
-      save.textContent = "保存更改";
+      save.textContent = saveLabel;
       fields
         .querySelectorAll("input,textarea,select")
         .forEach((x) => (x.disabled = false));
@@ -530,201 +545,90 @@ function destructive(parent, label, path, after) {
   parent.append(box);
 }
 function master(items, base, selected, label = "新增") {
-  return el(
-    "div",
-    { class: "master" },
-    link("+ " + label, base + "/new", {
-      class: selected === "new" ? "active" : "",
-    }),
-    items.map((item) =>
-      link(
-        [
-          el("strong", {}, item.name || item.title || item.id),
-          el(
-            "small",
-            {},
-            item.description ||
-              item.defaultModel ||
-              item.llmProfileName ||
-              (item.members ? item.members.length + " 位成员" : "尚未关联模型"),
-          ),
-        ],
-        base + "/" + enc(item.id),
-        { class: item.id === selected ? "active" : "" },
-      ),
-    ),
-  );
+  const section = base.slice(1);
+  return el('div', {class:'master', 'aria-label':label + '选择'},
+    btn('+ ' + label, () => selectItem(section, 'new'), selected === 'new' ? 'active' : ''),
+    items.map(item => btn([el('strong', {}, item.name || item.title || item.id),
+      el('small', {}, item.description || item.defaultModel || (item.members ? item.members.length + ' 位成员' : ''))],
+      () => selectItem(section, item.id), item.id === selected ? 'active' : '')));
 }
-async function profiles(main, parts) {
-  const profiles = (await get("/llm-api-profiles")).items;
-  const id = parts[1],
-    profile = profiles.find((x) => x.id === id);
-  main.append(
-    heading(
-      "模型与提示词",
-      "连接服务商，再按 API 配置与实际模型分别管理提示词。",
-    ),
-  );
-  const detail = el("section", { class: "panel" });
-  main.append(
-    el(
-      "div",
-      { class: "workspace" },
-      master(profiles, "/profiles", id, "模型配置"),
-      detail,
-    ),
-  );
-  if (!id) {
-    detail.append(
-      el(
-        "div",
-        { class: "empty" },
-        el("h2", {}, "每个模型，各有其声"),
-        el("p", {}, "选择左侧配置，或添加第一个 API。"),
-        link("添加模型配置", "/profiles/new"),
-      ),
-    );
-    return;
+async function profiles(main) {
+  const items = (await get('/llm-api-profiles')).items;
+  const id = state.selected.profiles || items[0]?.id || 'new';
+  state.selected.profiles = id;
+  state.scope = 'profiles/' + id;
+  const profile = items.find(p => p.id === id);
+  const detail = el('section', {class:'panel'});
+  main.append(heading('模型与提示词', '选择配置、连接服务商、选择模型和编辑优先提示词都在这里完成。'),
+    el('div', {class:'workspace'}, master(items, '/profiles', id, '模型配置'), detail));
+  detail.append(el('h2', {}, profile ? '编辑 · ' + profile.name : '新增模型配置'));
+  const form = editor({schema:schemas.profile, initial:profile || {}, editing:!!profile,
+    saveLabel:'保存连接配置', path:'/llm-api-profiles' + (profile ? '/' + enc(id) : ''),
+    onSaved: async r => { state.selected.profiles = r.id || id; await render(); }});
+  detail.append(el('p', {class:'notice'}, '密钥和请求头不会读回。留空保留已有值；连接配置与模型提示词分别保存，不自动查询或测试。'), form);
+  if (!profile) { detail.append(el('p', {}, '先保存连接配置，再在本区域设置模型与提示词。')); return; }
+  const base = '/llm-api-profiles/' + enc(id);
+  const prompts = (await get(base + '/model-prompts')).items;
+  const modelKey = 'model/' + id;
+  const selected = state.selected[modelKey] || profile.defaultModel || prompts[0]?.modelId || '';
+  const known = new Set([profile.defaultModel, ...prompts.map(p => p.modelId), ...(state.selected['models/' + id] || [])].filter(Boolean));
+  if (selected) known.add(selected);
+  const modelSelect = el('select', {'aria-label':'选择实际模型'});
+  modelSelect.append(el('option', {value:''}, '选择模型或手动添加'));
+  for (const model of known) modelSelect.append(el('option', {value:model}, model));
+  modelSelect.value = selected;
+  modelSelect.addEventListener('change', () => {
+    const value = modelSelect.value; modelSelect.value = selected;
+    choose(() => { state.selected[modelKey] = value; });
+  });
+  const manual = el('input', {type:'text', 'aria-label':'手动模型 ID', placeholder:'例如 provider/model-name'});
+  const status = el('div', {'aria-live':'polite'});
+  const models = el('section', {class:'section'}, el('h3', {}, '模型与优先提示词'),
+    el('p', {}, '查询仅在点击后发起；不会发送聊天、图片或语音请求。可直接使用手动模型 ID。'),
+    el('div', {class:'field'}, el('label', {}, '当前模型'), modelSelect),
+    el('div', {class:'field'}, el('label', {}, '手动添加模型'), manual),
+    el('div', {class:'actions'}, btn('添加并编辑模型', () => {
+      const value = manual.value.trim();
+      if (!value || value.length > 512) { status.replaceChildren(errorBlock('请输入 1–512 位模型 ID')); return; }
+      choose(() => {
+        state.selected['models/' + id] = [...new Set([...(state.selected['models/' + id] || []), value])];
+        state.selected[modelKey] = value;
+      });
+    }), btn('向服务商查询模型列表', async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await get(base + '/models');
+        state.selected['models/' + id] = [...new Set([...(state.selected['models/' + id] || []), ...data.items.map(m => m.id)])];
+        for (const m of data.items) if (!known.has(m.id)) { known.add(m.id); modelSelect.append(el('option', {value:m.id}, m.id)); }
+        status.textContent = data.items.length ? '已读取模型列表，请选择。' : '服务商未返回模型，请手动添加。';
+      } catch (err) { status.replaceChildren(errorBlock(err)); }
+      finally { button.disabled = false; }
+    }), btn('将当前模型填入默认模型', () => {
+      if (!selected) return;
+      form.elements.defaultModel.value = selected;
+      form.dispatchEvent(new Event('input')); toast('已填入，请保存连接配置');
+    })), status);
+  detail.append(models);
+  if (selected) {
+    models.append(el('h3', {}, profile.name + ' / ' + selected),
+      editor({schema:schemas.prompt.filter(f => f.key !== 'modelId'),
+        key:state.scope + ':prompt:' + selected,
+        initial:prompts.find(p => p.modelId === selected) || {}, editing:true,
+        saveLabel:'保存此模型提示词', path:base + '/model-prompts',
+        transform:p => ({...p, modelId:selected})}));
   }
-  if (id !== "new" && !profile) throw Error("模型配置不存在");
-  if (parts[2] === "models") {
-    detail.append(
-      link("← 返回配置", "/profiles/" + enc(id), { class: "back" }),
-      el("h2", {}, profile.name + " · 模型优先提示词"),
-      el(
-        "p",
-        {},
-        "输入实际模型 ID 即可配置。不自动查询服务商，也不发送测试消息。",
-      ),
-    );
-    const input = el("input", {
-      type: "text",
-      placeholder: "实际模型 ID",
-      "aria-label": "实际模型 ID",
-    });
-    const modelForm = el(
-      "form",
-      {},
-      el("div", { class: "field" }, el("label", {}, "模型 ID"), input),
-      el(
-        "div",
-        { class: "actions" },
-        el("button", { type: "submit" }, "配置此模型"),
-      ),
-    );
-    modelForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      if (input.value.trim())
-        location.hash =
-          "/profiles/" + enc(id) + "/prompt/" + enc(input.value.trim());
-    });
-    detail.append(modelForm);
-    const list = el("div");
-    detail.append(
-      btn("向服务商查询模型列表", async (e) => {
-        const button = e.currentTarget;
-        button.disabled = true;
-        try {
-          const data = await get("/llm-api-profiles/" + enc(id) + "/models");
-          list.replaceChildren(
-            ...data.items.map((m) =>
-              el(
-                "div",
-                { class: "listrow" },
-                link(m.id, "/profiles/" + enc(id) + "/prompt/" + enc(m.id)),
-              ),
-            ),
-          );
-          if (!data.items.length)
-            list.textContent = "服务商未返回可用模型，可手动输入。";
-        } catch (err) {
-          list.replaceChildren(errorBlock(err));
-        } finally {
-          button.disabled = false;
-        }
-      }),
-      list,
-    );
-    const prompts = await get(
-      "/llm-api-profiles/" + enc(id) + "/model-prompts",
-    );
-    if (prompts.items.length)
-      detail.append(
-        el(
-          "div",
-          { class: "section" },
-          el("h3", {}, "已配置的模型"),
-          prompts.items.map((p) =>
-            el(
-              "div",
-              { class: "listrow" },
-              link(
-                p.modelId,
-                "/profiles/" + enc(id) + "/prompt/" + enc(p.modelId),
-              ),
-              el("span", { class: "tag" }, p.enabled ? "启用" : "停用"),
-            ),
-          ),
-        ),
-      );
-    return;
-  }
-  if (parts[2] === "prompt") {
-    const modelId = parts.slice(3).join("/");
-    const prompts = await get(
-      "/llm-api-profiles/" + enc(id) + "/model-prompts",
-    );
-    const initial = prompts.items.find((x) => x.modelId === modelId) || {
-      modelId,
-    };
-    detail.append(
-      link("← 返回模型列表", "/profiles/" + enc(id) + "/models", {
-        class: "back",
-      }),
-      el("h2", {}, profile.name + " / " + modelId),
-      editor({
-        schema: schemas.prompt,
-        initial,
-        editing: true,
-        path: "/llm-api-profiles/" + enc(id) + "/model-prompts",
-        onSaved: () => render(),
-      }),
-    );
-    return;
-  }
-  detail.append(
-    el("h2", {}, profile ? "编辑 · " + profile.name : "新增模型配置"),
-    editor({
-      schema: schemas.profile,
-      initial: profile || {},
-      editing: !!profile,
-      path: "/llm-api-profiles" + (profile ? "/" + enc(id) : ""),
-      onSaved: (r) => {
-        location.hash = "/profiles/" + enc(r.id);
-        return render();
-      },
-    }),
-  );
-  if (profile) {
-    detail.append(
-      el(
-        "div",
-        { class: "section" },
-        link("模型列表与优先提示词 →", "/profiles/" + enc(id) + "/models"),
-      ),
-    );
-    destructive(detail, "删除模型配置", "/llm-api-profiles/" + enc(id), () => {
-      location.hash = "/profiles";
-    });
-  }
+  destructive(detail, '删除模型配置', base, () => { delete state.selected.profiles; return render(); });
 }
 async function characters(main, parts) {
   const [cs, ps] = await Promise.all([
     get("/characters"),
     get("/llm-api-profiles"),
   ]);
-  const id = parts[1],
+  const id = state.selected.characters || cs.items[0]?.id || "new",
     c = cs.items.find((x) => x.id === id);
+  state.selected.characters = id;
+  state.scope = "characters/" + id;
   main.append(
     heading("角色档案", "从身份与人设开始，逐步连接模型、声音和记忆。"),
   );
@@ -750,49 +654,7 @@ async function characters(main, parts) {
     return;
   }
   if (id !== "new" && !c) throw Error("角色不存在");
-  const tab = parts[2] || "identity";
-  if (c)
-    detail.append(
-      el(
-        "nav",
-        { class: "subnav", "aria-label": "角色设置" },
-        [
-          ["identity", "身份与人设"],
-          ["voice", "声音"],
-          ["memories", "记忆"],
-          ["album", "相册"],
-        ].map(([k, v]) =>
-          link(
-            v,
-            "/characters/" + enc(id) + (k === "identity" ? "" : "/" + k),
-            { "aria-current": tab === k ? "page" : null },
-          ),
-        ),
-      ),
-    );
-  if (tab === "voice") {
-    const v = await get("/characters/" + enc(id) + "/voice");
-    detail.append(
-      el("h2", {}, c.name + " · 声音"),
-      el(
-        "p",
-        { class: "notice" },
-        "模型、音色、语言、格式和声音描述仅属于此角色。服务地址和密钥统一在媒体服务中配置。只保存配置，不会生成付费语音。",
-      ),
-      editor({
-        schema: schemas.voice,
-        initial: v,
-        editing: true,
-        path: "/characters/" + enc(id) + "/voice",
-      }),
-    );
-
-    return;
-  }
-  if (tab === "memories") {
-    await memories(detail, c, parts);
-    return;
-  }
+  const tab = parts[2] === 'album' ? 'album' : 'identity';
   if (tab === "album") {
     detail.append(
       el("h2", {}, c.name + " · 私人相册"),
@@ -867,12 +729,13 @@ async function characters(main, parts) {
   );
   const form = editor({
     schema: c ? schemas.character : schemas.characterCreate,
+    saveLabel: c ? "保存角色档案" : "创建角色",
     initial: c || {},
     editing: !!c,
     path: "/characters" + (c ? "/" + enc(id) : ""),
     options: { profiles: ps.items },
     onSaved: (r) => {
-      location.hash = "/characters/" + enc(r.id);
+      state.selected.characters = r.id || id;
       return render();
     },
   });
@@ -927,68 +790,32 @@ async function characters(main, parts) {
     form,
     upload,
   );
-  if (c)
-    destructive(detail, "删除角色", "/characters/" + enc(id), () => {
-      location.hash = "/characters";
-    });
-}
-async function memories(detail, c, parts) {
-  const base = "/characters/" + enc(c.id) + "/memories",
-    data = await get(base);
-  const selected = parts[3],
-    old = data.items.find((x) => x.id === selected);
-  detail.append(
-    el("h2", {}, c.name + " · 记忆"),
-    el("p", {}, "私聊记忆、指定群聊记忆与共享记忆彼此隔离。"),
-  );
-  if (selected) {
-    if (selected !== "new" && !old) throw Error("记忆不存在");
-    detail.append(
-      link("← 返回记忆列表", "/characters/" + enc(c.id) + "/memories", {
-        class: "back",
-      }),
-      editor({
-        schema: schemas.memory,
-        initial: old || {},
-        editing: !!old,
-        path: base + (old ? "/" + enc(old.id) : ""),
-        onSaved: () => {
-          location.hash = "/characters/" + enc(c.id) + "/memories";
-        },
-      }),
-    );
-    if (old)
-      destructive(detail, "删除记忆", base + "/" + enc(old.id), () => {
-        location.hash = "/characters/" + enc(c.id) + "/memories";
-      });
-    return;
+  if (c) {
+    const voice = await get('/characters/' + enc(id) + '/voice');
+    detail.append(el('section', {class:'section'}, el('h2', {}, c.name + ' · 声音'),
+      el('p', {class:'notice'}, '五项声音配置只属于此角色。共享地址与密钥在媒体服务区域；保存不生成付费语音。'),
+      editor({schema:schemas.voice, initial:voice, editing:true, saveLabel:'保存角色声音', path:'/characters/' + enc(id) + '/voice'})));
+    const memoryPanel = el('section', {class:'section'}); detail.append(memoryPanel);
+    await memories(memoryPanel, c);
+    detail.append(link('浏览私人相册（非设置）', '/characters/' + enc(id) + '/album'));
+    destructive(detail, '删除角色', '/characters/' + enc(id), () => { delete state.selected.characters; return render(); });
   }
-  detail.append(
-    link("+ 添加记忆", "/characters/" + enc(c.id) + "/memories/new"),
-  );
-  if (!data.items.length)
-    detail.append(
-      el("p", { class: "empty" }, "暂无记忆。你可以手动添加明确的事实与偏好。"),
-    );
-  for (const m of data.items)
-    detail.append(
-      el(
-        "div",
-        { class: "listrow" },
-        el(
-          "div",
-          {},
-          el("p", {}, m.content),
-          el(
-            "small",
-            {},
-            { private: "私聊", group: "群聊", shared: "共享" }[m.scope] +
-              (m.pinned ? " · 置顶" : ""),
-          ),
-        ),
-        link("编辑", "/characters/" + enc(c.id) + "/memories/" + enc(m.id)),
-      ),
-    );
+}
+async function memories(detail, c) {
+  const base = '/characters/' + enc(c.id) + '/memories';
+  const data = await get(base);
+  const selected = state.selected['memory/' + c.id] || 'new';
+  const old = data.items.find(x => x.id === selected);
+  detail.append(el('h2', {}, c.name + ' · 记忆'), el('p', {}, '私聊、指定群聊与共享记忆彼此隔离。选择条目后直接在下方编辑。'),
+    btn('+ 添加记忆', () => choose(() => { state.selected['memory/' + c.id] = 'new'; })),
+    ...data.items.map(m => el('div', {class:'listrow'}, el('div', {}, el('p', {}, m.content),
+      el('small', {}, ({private:'私聊',group:'指定群聊',shared:'共享'})[m.scope] + (m.pinned ? ' · 置顶' : ''))),
+      btn('编辑记忆', () => choose(() => { state.selected['memory/' + c.id] = m.id; })))),
+    editor({schema:schemas.memory, initial:old || {}, editing:!!old,
+      key:state.scope + ':memory:' + selected, saveLabel:old ? '保存记忆' : '添加记忆',
+      path:base + (old ? '/' + enc(old.id) : ''),
+      onSaved:() => { state.selected['memory/' + c.id] = 'new'; return render(); }}));
+  if (old) destructive(detail, '删除记忆', base + '/' + enc(old.id), () => { state.selected['memory/' + c.id] = 'new'; return render(); });
 }
 async function groups(main, parts) {
   const [conversations, characters] = await Promise.all([
@@ -1000,7 +827,8 @@ async function groups(main, parts) {
     heading("群组", "集中查看群成员，创建新的角色群组；这里不发送消息。"),
   );
   const detail = el("section", { class: "panel" }),
-    id = parts[1];
+    id = state.selected.groups || items[0]?.id || "new";
+  state.scope = "groups/" + id;
   main.append(
     el(
       "div",
@@ -1014,11 +842,12 @@ async function groups(main, parts) {
       el("h2", {}, "创建群组"),
       editor({
         schema: schemas.group,
+        saveLabel: "创建群组",
         path: "/conversations",
         options: { characters: characters.items },
         transform: (p) => ({ ...p, type: "group" }),
         onSaved: (r) => {
-          location.hash = "/groups/" + enc(r.id);
+          state.selected.groups = r.id; return render();
         },
       }),
     );
@@ -1030,11 +859,11 @@ async function groups(main, parts) {
       el("h2", {}, c.title),
       el("p", {}, "创建于 " + c.createdAt),
       el("h3", {}, "群组成员"),
-      c.members.map((m) =>
+      ...c.members.map((m) =>
         el(
           "div",
           { class: "listrow" },
-          link(m.name, "/characters/" + enc(m.id)),
+          el("strong", {}, m.name),
           el("small", {}, m.effectiveModel || "未配置模型"),
         ),
       ),
@@ -1055,69 +884,19 @@ async function groups(main, parts) {
       ),
     );
 }
-async function media(main, parts) {
-  const data = await get("/media-configs"),
-    provider = parts[1] || "mimo",
-    config = data.items.find((x) => x.provider === provider);
-  if (!config || !schemas[provider]) throw Error("媒体配置不存在");
-  main.append(
-    heading(
-      "媒体与语音",
-      "密钥保存在服务器。保存配置不会自动生成图片、语音或发起试听。",
-    ),
-  );
-  const panel = el("section", { class: "panel" });
-  main.append(
-    el(
-      "div",
-      { class: "workspace" },
-      el(
-        "div",
-        { class: "master" },
-        link(
-          [
-            el("strong", {}, "MiMo 语音"),
-            el(
-              "small",
-              {},
-              "共享服务凭据 · " +
-                (data.items.find((x) => x.provider === "mimo")?.hasApiKey
-                  ? "已配置密钥"
-                  : "待配置"),
-            ),
-          ],
-          "/media/mimo",
-          { class: provider === "mimo" ? "active" : "" },
-        ),
-        link(
-          [
-            el("strong", {}, "Latent 图片"),
-            el("small", {}, "独立的图片生成服务"),
-          ],
-          "/media/latent",
-          { class: provider === "latent" ? "active" : "" },
-        ),
-      ),
-      panel,
-    ),
-  );
-  panel.append(
-    el("h2", {}, provider === "mimo" ? "共享语音服务" : "图片服务"),
-    el(
-      "p",
-      { class: "notice" },
-      config.hasApiKey
-        ? "已配置密钥 · 留空保留。语音模型、音色、语言、格式和声音描述请在每个角色的声音页面设置。"
-        : "尚未配置密钥 · 首次保存需要填写。",
-    ),
-    editor({
-      schema: schemas[provider],
-      initial: config,
-      editing: config.hasApiKey,
-      path: "/media-configs/" + provider,
-      method: "PUT",
-    }),
-  );
+async function media(main) {
+  state.scope = 'media';
+  const data = await get('/media-configs');
+  main.append(heading('媒体与语音', '全局共享凭据；每个角色的五项声音配置独立保存。不会自动生成或试听。'));
+  for (const provider of ['mimo', 'latent']) {
+    const config = data.items.find(x => x.provider === provider);
+    if (!config) throw Error('媒体配置不存在');
+    main.append(el('section', {class:'panel media-panel'}, el('h2', {}, provider === 'mimo' ? '共享 MiMo 语音服务' : 'Latent 图片服务'),
+      el('p', {class:'notice'}, config.hasApiKey ? '已配置密钥 · 留空保留。已有密钥不会读回。' : '尚未配置密钥 · 首次保存需要填写。'),
+      editor({schema:schemas[provider], initial:config, editing:config.hasApiKey,
+        key:'media:' + provider, saveLabel:provider === 'mimo' ? '保存共享语音服务' : '保存图片服务',
+        path:'/media-configs/' + provider, method:'PUT'})));
+  }
 }
 async function stats(main) {
   main.append(
@@ -1276,15 +1055,22 @@ async function render() {
     showLogin();
     return;
   }
-  const parts = (location.hash.slice(1) || "/characters")
-    .split("/")
-    .filter(Boolean)
-    .map(decodeURIComponent);
-  const section = sections.some(([id]) => id === parts[0])
-    ? parts[0]
-    : "characters";
+  const parts = (location.hash.slice(1) || '/settings').split('/').filter(Boolean).map(decodeURIComponent);
+  // Old bookmarks remain entry points, never required steps in a settings task.
+  if (parts[0] !== 'settings' && parts[0] !== 'stats' && parts[2] !== 'album') {
+    if (sections.some(([id]) => id === parts[0])) {
+      state.section = parts[0];
+      if (parts[1]) state.selected[parts[0]] = parts[1];
+      if (parts[2] === 'prompt') state.selected['model/' + parts[1]] = parts.slice(3).join('/');
+    }
+    history.replaceState(null, '', '#/settings');
+  } else if (!location.hash) history.replaceState(null, '', '#/settings');
+  const section = parts[0] === 'stats' ? 'stats' : parts[2] === 'album' ? 'characters' : state.section;
   const main = shell(section);
-  main.append(el("p", { role: "status" }, "正在读取配置…"));
+  main.append(heading('设置工作台', '所有配置在同一页完成。按区域保存；切换时可以保留草稿，没有「保存全部」。'),
+    el('div', {id:'switch-choice', class:'switch-choice', 'aria-live':'polite'}));
+  const pane = el('div', {id:'settings-pane'}); main.append(pane);
+  pane.append(el("p", { role: "status" }, "正在读取配置…"));
   const content = el("div");
   try {
     if (section === "characters") await characters(content, parts);
@@ -1294,14 +1080,14 @@ async function render() {
     else if (section === "stats") await stats(content);
     else account(content);
     if (ticket === state.route) {
-      main.replaceChildren(...content.childNodes);
+      pane.replaceChildren(...content.childNodes);
       document.title =
         (sections.find(([id]) => id === section)?.[1] || "工作台") +
         " · 妖精打架";
     }
   } catch (e) {
     if (ticket === state.route && state.session.authenticated)
-      main.replaceChildren(
+      pane.replaceChildren(
         heading(
           "暂时无法读取配置",
           "未成功加载的页面不会显示空白编辑器，也不会覆盖已有设置。",
