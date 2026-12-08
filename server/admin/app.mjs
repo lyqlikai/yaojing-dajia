@@ -197,6 +197,22 @@ const sections = [
   ["stats", "用量统计"],
   ["account", "身份与安全"],
 ];
+function navIcon(id) {
+  const paths = {
+    characters: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M17 11h6',
+    profiles: 'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',
+    groups: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4',
+    media: 'M4 4h16v16H4z M4 16l5-5 4 4 3-3 4 4 M15 8h.01',
+    stats: 'M4 3v18h17 M9 17v-6 M14 17V7 M19 17V4',
+    account: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6',
+  };
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.65','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'navicon'})) svg.setAttribute(key,value);
+  const path = document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d',paths[id]);
+  svg.append(path);
+  return svg;
+}
 function shell(section) {
   const s = state.session;
   const logout = async () => {
@@ -216,8 +232,8 @@ function shell(section) {
   const nav = el(
     "nav",
     { class: "nav", "aria-label": "配置模块" },
-    sections.map(([id, label], i) =>
-      link([el("span", {}, String(i + 1).padStart(2, "0")), label], "/" + id, {
+    sections.map(([id, label]) =>
+      link([navIcon(id), label], "/" + id, {
         "aria-current": id === section ? "page" : null,
       }),
     ),

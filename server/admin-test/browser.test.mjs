@@ -314,8 +314,9 @@ test("Chinese admin forms exercise real SQLite API and BFF, drafts, secrets, sco
         page.getByLabel("上传角色头像"),
         page.getByRole("button", { name: "删除角色", exact: true }),
       ]) {
-        await target.scrollIntoViewIfNeeded();
-        const geometry = await target.evaluate((node) => {
+        await target.evaluate((node) => node.scrollIntoView({ block: "center", inline: "nearest" }));
+        await page.waitForTimeout(10);
+        const geometry=await target.evaluate((node) => {
           const r = node.getBoundingClientRect();
           const x = r.left + r.width / 2, y = r.top + r.height / 2;
           const hit = document.elementFromPoint(x, y);
@@ -335,6 +336,46 @@ test("Chinese admin forms exercise real SQLite API and BFF, drafts, secrets, sco
       path: new URL("./artifacts/mobile.png", import.meta.url).pathname,
       fullPage: true,
     });
+    // Verify the real system dark appearance, keyboard focus, and 200% text zoom.
+    await page.emulateMedia({ colorScheme: "dark" });
+    const darkCanvas = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim());
+    assert.equal(darkCanvas, "#141216");
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: new URL(`./artifacts/dark-${width}.png`, import.meta.url).pathname, fullPage: true });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `dark ${width}px must not overflow`);
+    }
+    const tokenContrast = async () => page.evaluate(() => {
+      const lum = (color) => {
+        const rgb = color.match(/[0-9.]+/g).slice(0, 3).map(Number).map(x => x / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+        return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+      };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+      const value = (token, property = 'color') => { const probe = document.createElement('span'); probe.style[property] = `var(${token})`; document.body.append(probe); const result = getComputedStyle(probe)[property]; probe.remove(); return result; };
+      return { text: ratio(value('--ink'), value('--canvas','backgroundColor')), muted: ratio(value('--muted'), value('--canvas','backgroundColor')), accent: ratio(value('--plum'), value('--surface','backgroundColor')), button: ratio(value('--on-accent'), value('--plum','backgroundColor')) };
+    });
+    const darkContrast = await tokenContrast();
+    for (const [pair, ratio] of Object.entries(darkContrast)) assert.ok(ratio >= 4.5, `dark ${pair} ${ratio.toFixed(2)}:1 must meet AA`);
+    await page.emulateMedia({ colorScheme: "light" });
+    const lightContrast = await tokenContrast();
+    for (const [pair, ratio] of Object.entries(lightContrast)) assert.ok(ratio >= 4.5, `light ${pair} ${ratio.toFixed(2)}:1 must meet AA`);
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    assert.equal(await page.locator("button.primary").evaluate((node) => getComputedStyle(node).transitionDuration), "1e-06s", "reduced motion must minimize transitions");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur(); });
+    await page.locator(".skip").focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("skip")), true, "skip link is keyboard reachable");
+    await page.keyboard.press("Tab");
+    const focusState = await page.evaluate(() => ({ tag: document.activeElement?.tagName, outline: getComputedStyle(document.activeElement).outlineStyle }));
+    assert.notEqual(focusState.tag, "BODY", "keyboard focus must leave the document body");
+    assert.notEqual(focusState.outline, "none", "keyboard focus must be visible");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.evaluate(() => { document.activeElement?.blur(); document.documentElement.style.fontSize = "200%"; });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "200% text zoom at 390px must not cause horizontal overflow");
+    await page.screenshot({ path: new URL("./artifacts/zoom-200-390.png", import.meta.url).pathname, fullPage: true });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.setViewportSize({ width: 1440, height: 1000 });
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -391,7 +432,7 @@ test("Chinese admin forms exercise real SQLite API and BFF, drafts, secrets, sco
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), []);
     await page.goto(origin + "/admin/#/account");
     await page.getByRole("heading", { name: "当前身份" }).waitFor();
-    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await page.getByRole("button", { name: /退出/ }).first().click();
     await page.getByRole("button", { name: "登录工作台" }).waitFor();
     await page.getByLabel("所有者用户名").fill("owner");
     await page.getByLabel(/^密码/).fill(password);
@@ -414,6 +455,20 @@ test("Chinese admin forms exercise real SQLite API and BFF, drafts, secrets, sco
         providerCalls,
         pageErrors,
         viewports: [1440, 390],
+        contrast: { light: Object.fromEntries(Object.entries(lightContrast).map(([key, value]) => [key, Number(value.toFixed(2))])), dark: Object.fromEntries(Object.entries(darkContrast).map(([key, value]) => [key, Number(value.toFixed(2))])) },
+        reducedMotion: true,
+        zoom200: true,
+        screenshots: [
+          "artifacts/desktop.png",
+          "artifacts/mobile.png",
+          "artifacts/dark-1440.png",
+          "artifacts/dark-390.png",
+          "artifacts/zoom-200-390.png",
+          "artifacts/viewport-1440-top.png",
+          "artifacts/viewport-1440-bottom.png",
+          "artifacts/viewport-390-top.png",
+          "artifacts/viewport-390-bottom.png",
+        ],
       }),
     );
   } finally {

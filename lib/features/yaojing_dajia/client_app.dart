@@ -36,49 +36,42 @@ class _PageIntro extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Card(
-      color: colors.primaryContainer,
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: SizedBox(
-                width: 52,
-                height: 52,
-                child: Icon(icon, size: 27, color: colors.primary),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onPrimaryContainer.withValues(alpha: 0.82),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (trailing != null) ...[const SizedBox(width: 12), trailing!],
-          ],
+    final text = Theme.of(context).textTheme;
+    final enlarged = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final compact = MediaQuery.sizeOf(context).width < 380 || enlarged;
+    final heading = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Icon(icon, size: 24, color: colors.primary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            title,
+            style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
         ),
+        if (!compact && trailing != null) ...[
+          const SizedBox(width: 8),
+          trailing!,
+        ],
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          heading,
+          Padding(
+            padding: const EdgeInsets.only(left: 36, top: 4),
+            child: Text(
+              subtitle,
+              style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ),
+          if (compact && trailing != null)
+            Align(alignment: AlignmentDirectional.centerEnd, child: trailing!),
+        ],
       ),
     );
   }
@@ -185,31 +178,57 @@ class _YaojingDajiaAppState extends State<YaojingDajiaApp> {
     title: '妖精打架',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8156D8)),
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: const Color(0xFF70465D),
+            brightness: Brightness.light,
+          ).copyWith(
+            surface: const Color(0xFFFAF8F9),
+            surfaceContainerLow: const Color(0xFFF5F1F3),
+            surfaceContainer: const Color(0xFFEFE9EC),
+            onSurface: const Color(0xFF261F23),
+            onSurfaceVariant: const Color(0xFF60565D),
+            primary: const Color(0xFF70465D),
+            onPrimary: Colors.white,
+            primaryContainer: const Color(0xFFEFDFE7),
+            onPrimaryContainer: const Color(0xFF392531),
+            outline: const Color(0xFF80747B),
+          ),
       useMaterial3: true,
-      scaffoldBackgroundColor: const Color(0xFFFAF8FC),
+      scaffoldBackgroundColor: const Color(0xFFFAF8F9),
+      cardTheme: CardThemeData(
+        color: const Color(0xFFF5F1F3),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+        backgroundColor: Color(0xFFFAF8F9),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 76,
+        height: 80,
         elevation: 0,
-        indicatorShape: RoundedRectangleBorder(
+        backgroundColor: const Color(0xFFFAF8F9),
+        indicatorColor: const Color(0xFFEFDFE7),
+        indicatorShape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(16)),
         ),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: selected ? 12 : 11,
+            fontSize: selected ? 13 : 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           );
         }),
       ),
       inputDecorationTheme: const InputDecorationTheme(
         filled: true,
-        fillColor: Color(0xFFF6F2F8),
+        fillColor: Color(0xFFF5F1F3),
         contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -221,6 +240,70 @@ class _YaojingDajiaAppState extends State<YaojingDajiaApp> {
         ),
       ),
     ),
+    darkTheme: ThemeData(
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: const Color(0xFFE4B9CD),
+            brightness: Brightness.dark,
+          ).copyWith(
+            surface: const Color(0xFF141416),
+            surfaceContainerLow: const Color(0xFF1D1B1E),
+            surfaceContainer: const Color(0xFF242126),
+            onSurface: const Color(0xFFF2EDF1),
+            onSurfaceVariant: const Color(0xFFCDC2C9),
+            primary: const Color(0xFFE4B9CD),
+            onPrimary: const Color(0xFF402638),
+            primaryContainer: const Color(0xFF513848),
+            onPrimaryContainer: const Color(0xFFF8EAF1),
+            outline: const Color(0xFFA999A4),
+          ),
+      useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xFF141416),
+      cardTheme: CardThemeData(
+        color: const Color(0xFF1D1B1E),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: Color(0xFF141416),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: 80,
+        elevation: 0,
+        backgroundColor: const Color(0xFF141416),
+        indicatorColor: const Color(0xFF513848),
+        indicatorShape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: selected ? 13 : 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          );
+        }),
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true,
+        fillColor: Color(0xFF242126),
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+    ),
+    themeMode: ThemeMode.system,
     home: _loading
         ? const Scaffold(body: Center(child: CircularProgressIndicator()))
         : _authenticated
@@ -447,36 +530,76 @@ class _MainShellState extends State<_MainShell> {
       _StatsPage(api: widget.api),
       _SettingsPage(api: widget.api, onLogout: widget.onLogout),
     ];
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final destinations = const [
+      NavigationDestination(
+        icon: Icon(Icons.chat_bubble_outline),
+        selectedIcon: Icon(Icons.chat_bubble),
+        label: '聊天',
+      ),
+      NavigationDestination(
+        icon: Icon(Icons.face_outlined),
+        selectedIcon: Icon(Icons.face),
+        label: '数字人',
+      ),
+      NavigationDestination(
+        icon: Icon(Icons.bar_chart_outlined),
+        selectedIcon: Icon(Icons.bar_chart),
+        label: '统计',
+      ),
+      NavigationDestination(
+        icon: Icon(Icons.settings_outlined),
+        selectedIcon: Icon(Icons.settings),
+        label: '设置',
+      ),
+    ];
+    final railDestinations = const [
+      NavigationRailDestination(
+        icon: Icon(Icons.chat_bubble_outline),
+        selectedIcon: Icon(Icons.chat_bubble),
+        label: Text('聊天'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.face_outlined),
+        selectedIcon: Icon(Icons.face),
+        label: Text('数字人'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.bar_chart_outlined),
+        selectedIcon: Icon(Icons.bar_chart),
+        label: Text('统计'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.settings_outlined),
+        selectedIcon: Icon(Icons.settings),
+        label: Text('设置'),
+      ),
+    ];
     return Scaffold(
       body: SafeArea(
-        child: IndexedStack(index: _index, children: pages),
+        child: Row(
+          children: [
+            if (wide)
+              NavigationRail(
+                selectedIndex: _index,
+                onDestinationSelected: (value) =>
+                    setState(() => _index = value),
+                labelType: NavigationRailLabelType.all,
+                destinations: railDestinations,
+              ),
+            Expanded(
+              child: IndexedStack(index: _index, children: pages),
+            ),
+          ],
+        ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (value) => setState(() => _index = value),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: '聊天',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.face_outlined),
-            selectedIcon: Icon(Icons.face),
-            label: '数字人',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart),
-            label: '统计',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: '设置',
-          ),
-        ],
-      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (value) => setState(() => _index = value),
+              destinations: destinations,
+            ),
     );
   }
 }
