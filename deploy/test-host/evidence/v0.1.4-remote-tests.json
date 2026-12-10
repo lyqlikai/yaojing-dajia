@@ -1,0 +1,11 @@
+{
+  "gitSha": "29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "node": "v22.23.5",
+  "install": "npm ci --no-audit --no-fund",
+  "summary": "# tests 66\n# pass 66\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 18494.146355",
+  "checkPassed": true,
+  "testLayout": "isolated frozen-worktree/server with same-SHA lib/features/yaojing_dajia audit fixture; node_modules from release locked ci",
+  "initialAttempt": "server-only layout failed 1 repository-relative Dart audit (65/66); no activation",
+  "frozenFilesVerifiedBeforeAfter": 27,
+  "verifiedAt": "2026-12-06T02:49:47.697Z"
+}

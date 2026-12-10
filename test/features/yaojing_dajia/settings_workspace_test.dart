@@ -49,7 +49,7 @@ void main() {
       await tester.ensureVisible(find.text('配置此模型'));
       await tester.tap(find.text('配置此模型'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('提示词加载失败'), findsOneWidget);
+      expect(find.textContaining('模型配置加载失败'), findsOneWidget);
       expect(find.text('保存模型提示词'), findsNothing);
       expect(writes, 0);
       await tester.tap(find.text('配置此模型'));
@@ -162,6 +162,112 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'prompt template fills only the selected model draft after confirmation',
+    (tester) async {
+      final writes = <Map<String, dynamic>>[];
+      final templateModels = <String?>[];
+      final api = await fixtures.apiFor((r) async {
+        if (r.method == 'GET') {
+          if (r.url.path.endsWith('/llm-api-profiles')) {
+            return fixtures.json({
+              'items': [fixtures.profile],
+            });
+          }
+          if (r.url.path.endsWith('/model-prompts')) {
+            return fixtures.json({
+              'items': [
+                {
+                  'modelId': 'a',
+                  'enabled': false,
+                  'prompt': 'Existing draft text',
+                },
+              ],
+            });
+          }
+          if (r.url.path.endsWith('/llm-prompt-templates')) {
+            templateModels.add(r.url.queryParameters['model']);
+            return fixtures.json({
+              'items': [
+                {
+                  'id': 'neutral',
+                  'name': '清晰自然的叙述',
+                  'description': '通用清晰表达',
+                  'modelPatterns': ['a*'],
+                  'family': 'general',
+                  'matched': 'model',
+                  'category': 'chat',
+                  'specificity': 'model',
+                  'sourceLicense': 'CC0',
+                  'content': '请保持清晰、自然。',
+                },
+              ],
+            });
+          }
+          return fixtures.json({'items': []});
+        }
+        writes.add(jsonDecode(r.body) as Map<String, dynamic>);
+        return fixtures.json({});
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsWorkspace(api: api, onLogout: () async {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Primary'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('配置此模型'));
+      await tester.tap(find.text('配置此模型'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('提示词模板'));
+      final dropdown = find.byKey(const ValueKey('prompt-template-a'));
+      expect(templateModels, ['a']);
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      expect(find.text('不匹配模型'), findsNothing);
+      await tester.tap(find.text('清晰自然的叙述 · 模型推荐').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('现有草稿有内容'), findsOneWidget);
+      expect(writes, isEmpty);
+      final prompt = find.widgetWithText(TextField, '高级提示词（优先级 system）');
+      expect(
+        tester.widget<TextField>(prompt).controller!.text,
+        'Existing draft text',
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+
+      await tester.tap(find.text('保留现有草稿'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(prompt).controller!.text,
+        'Existing draft text',
+      );
+      expect(writes, isEmpty);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清晰自然的叙述 · 模型推荐').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认替换草稿'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(prompt).controller!.text,
+        contains('清晰、自然'),
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+      expect(writes, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'workspace completes profile and model prompt without another route',
     (tester) async {

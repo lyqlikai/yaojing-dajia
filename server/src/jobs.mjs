@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { decryptSecret } from './security.mjs';
 import { buildMemoryPrompt } from './memories.mjs';
-import { priorityMessages } from './modelPrompts.mjs';
+import { priorityMessages, effectiveGenerationParameters } from './modelPrompts.mjs';
 
 const id = () => randomBytes(16).toString('hex');
 const now = () => new Date().toISOString();
@@ -70,8 +70,9 @@ export function registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter,
     request_id TEXT, message_id TEXT, text TEXT NOT NULL DEFAULT '',
     usage_json TEXT NOT NULL DEFAULT '{}', error TEXT,
     PRIMARY KEY(job_id,character_id)
-  );
-  CREATE TABLE IF NOT EXISTS generation_job_events (
+  );`);
+  if (!db.pragma('table_info(generation_job_members)').some(column=>column.name==='generation_json')) db.exec("ALTER TABLE generation_job_members ADD COLUMN generation_json TEXT NOT NULL DEFAULT '{}'");
+  db.exec(`CREATE TABLE IF NOT EXISTS generation_job_events (
     job_id TEXT NOT NULL REFERENCES generation_jobs(id), cursor INTEGER NOT NULL,
     data_json TEXT NOT NULL, PRIMARY KEY(job_id,cursor)
   );`);
@@ -134,14 +135,16 @@ export function registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter,
       }
       const summary = membership.joined_sequence <= 1 ? db.prepare('SELECT summary FROM summaries WHERE conversation_id=? AND character_id=?').get(job.conversation_id,characterId)?.summary : '';
       const messages = [...priorityMessages(db, profile.id, character.effectiveModel), { role: 'system', content: [`You are ${character.name}.`, character.description, character.systemPrompt, character.speakingPreferences, character.userRelationship, character.location ? `Location: ${character.location} (${character.timezone})` : '', character.appearance, memories, summary ? `Continuity summary:\n${summary}` : ''].filter(Boolean).join('\n\n') }, ...history.map(m => ({ role: m.role, content: m.character_name ? `${m.character_name}: ${m.content}` : m.content }))];
-      const outputLimit = character.generation.max_tokens ?? Math.min(2048,Math.floor(character.contextLimit*0.15));
+      const acceptedGeneration = JSON.parse(memberRows(jobId).find(m=>m.character_id===characterId)?.generation_json ?? '{}');
+      const outputLimit = acceptedGeneration.max_tokens ?? Math.min(2048,Math.floor(character.contextLimit*0.15));
+      acceptedGeneration.max_tokens=outputLimit;
       const estimate = messages.reduce((sum,m) => sum + 4 + Math.ceil(m.content.length/2),0);
       if (estimate + outputLimit + Math.ceil(character.contextLimit*0.05) > character.contextLimit) throw new Error('context_budget_exceeded');
       requestId = id();
       db.prepare('INSERT INTO provider_requests(id,character_id,profile_id,conversation_id,model,category,status,started_at) VALUES(?,?,?,?,?,?,?,?)').run(requestId,characterId,profile.id,job.conversation_id,character.effectiveModel,'chat','running',now());
       db.prepare("UPDATE generation_job_members SET status='running',request_id=? WHERE job_id=? AND character_id=?").run(requestId,jobId,characterId);
       emit(jobId, { type:'member.running', characterId });
-      const response = await abortable(fetchImpl(`${profile.base_url}/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { authorization: 'Bearer ' + decryptSecret(profile.encrypted_api_key, masterKey), 'content-type': 'application/json' }, body: JSON.stringify({ model: character.effectiveModel, messages, stream: true, stream_options: { include_usage: true }, ...character.generation, max_tokens:outputLimit }) }),signal);
+      const response = await abortable(fetchImpl(`${profile.base_url}/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { authorization: 'Bearer ' + decryptSecret(profile.encrypted_api_key, masterKey), 'content-type': 'application/json' }, body: JSON.stringify({ model: character.effectiveModel, messages, stream: true, stream_options: { include_usage: true }, ...acceptedGeneration }) }),signal);
       if (!response.ok) { rejected = true; throw new Error('provider_error'); }
       if (!response.body) throw new Error('provider_error');
       let pending = ''; let finished = false; let chunks = 0;
@@ -267,7 +270,8 @@ export function registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter,
       for (const old of db.prepare("SELECT id FROM generation_jobs WHERE conversation_id=? AND status IN ('queued','running')").all(conversation.id)) cancelPending(old.id);
       db.prepare('INSERT INTO messages(id,conversation_id,sequence,role,content,created_at) VALUES(?,?,?,?,?,?)').run(messageId, conversation.id, nextSequence(conversation.id), 'user', content, timestamp);
       db.prepare('INSERT INTO generation_jobs VALUES(?,?,?,?,?,?,?,?,?,?)').run(jobId, request.user.user_id, conversation.id, messageId, key, fingerprint, 'queued', JSON.stringify(speakers), timestamp, timestamp);
-      speakers.forEach((characterId,position) => db.prepare('INSERT INTO generation_job_members(job_id,character_id,position) VALUES(?,?,?)').run(jobId,characterId,position));
+      const acceptedSettings = new Map(members.map(character=>[character.id,effectiveGenerationParameters(db,character.llmProfileId,character.effectiveModel,character.generation)]));
+      speakers.forEach((characterId,position) => db.prepare('INSERT INTO generation_job_members(job_id,character_id,position,generation_json) VALUES(?,?,?,?)').run(jobId,characterId,position,JSON.stringify(acceptedSettings.get(characterId) ?? {})));
       emit(jobId, { type:'job.queued' });
     })();
     schedule(jobId);

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:Kelivo/features/yaojing_dajia/server_api.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,6 +125,172 @@ void main() {
       expect(bytes.headers['content-type'], 'image/png');
     },
   );
+
+  test('generation options encode optional zero and off values explicitly', () {
+    const options = LlmGenerationOptions(
+      temperature: 0,
+      topP: null,
+      maxTokens: 1,
+      reasoningEffort: ReasoningEffort.off,
+    );
+    expect(options.toJson(), {
+      'temperature': 0,
+      'max_tokens': 1,
+      'reasoning_effort': 'off',
+    });
+    expect(LlmGenerationOptions.fromJson(options.toJson()), options);
+  });
+
+  test('generation parameters reject values outside the server contract', () {
+    expect(
+      () => const LlmGenerationOptions(maxTokens: 0).toJson(),
+      throwsFormatException,
+    );
+    expect(
+      () => const LlmGenerationOptions(temperature: 2.1).toJson(),
+      throwsFormatException,
+    );
+    expect(
+      () => const LlmGenerationOptions(topP: 1.1).toJson(),
+      throwsFormatException,
+    );
+  });
+
+  test('generation options omit unset fields and tolerate unknown models', () {
+    const options = LlmGenerationOptions();
+    expect(options.toJson(), isEmpty);
+    expect(LlmGenerationOptions.fromJson({'model': 'unknown'}), options);
+  });
+
+  test(
+    'model generation options save independently using documented contract',
+    () async {
+      final requests = <http.Request>[];
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            '{"modelId":"vendor/model","dialect":"openai-compatible","parameters":{"temperature":0,"reasoning_effort":"off"}}',
+            200,
+          );
+        }),
+      );
+      addTearDown(api.close);
+      await api.setServerUrl('https://example.com');
+      await api.saveModelGeneration(
+        '/llm-api-profiles/profile-1',
+        const LlmModelGeneration(
+          modelId: 'vendor/model',
+          dialect: 'openai-compatible',
+          parameters: LlmGenerationOptions(
+            temperature: 0,
+            reasoningEffort: ReasoningEffort.off,
+          ),
+        ),
+      );
+      expect(requests.single.method, 'PUT');
+      expect(
+        requests.single.url.path,
+        '/api/v1/llm-api-profiles/profile-1/model-generation',
+      );
+      expect(jsonDecode(requests.single.body), {
+        'modelId': 'vendor/model',
+        'dialect': 'openai-compatible',
+        'parameters': {'temperature': 0, 'reasoning_effort': 'off'},
+      });
+    },
+  );
+
+  test('generation API codecs keep zero and off distinct from defaults', () {
+    final model = LlmModelGeneration.fromJson({
+      'modelId': 'unknown-model',
+      'dialect': 'openai-compatible',
+      'parameters': {'temperature': 0, 'reasoning_effort': 'off'},
+    });
+    expect(model.parameters.temperature, 0);
+    expect(model.parameters.reasoningEffort, ReasoningEffort.off);
+    expect(model.supportedReasoningEfforts, isEmpty);
+    expect(model.toJson()['parameters'], {
+      'temperature': 0,
+      'reasoning_effort': 'off',
+    });
+  });
+
+  test(
+    'template requests encode model queries and retain server ordering',
+    () async {
+      final requests = <http.Request>[];
+      final payloads = [
+        for (final matched in ['model', 'provider', 'universal'])
+          {
+            'id': matched,
+            'name': matched,
+            'description': 'Server recommendation',
+            'modelPatterns': <String>[],
+            'family': 'conversation',
+            'matched': matched,
+            'category': 'chat',
+            'specificity': matched,
+            'sourceLicense': 'MIT',
+            'content': 'Original text\n<$matched>',
+          },
+      ];
+      final api = YaojingServerApi(
+        client: MockClient((request) async {
+          requests.add(request);
+          return http.Response(jsonEncode({'items': payloads}), 200);
+        }),
+      );
+      addTearDown(api.close);
+      await api.setServerUrl('https://example.com');
+      const model = 'vendor/model +?&中文';
+      final templates = await api.getPromptTemplates(model: model);
+      expect(requests, hasLength(1));
+      expect(requests.single.method, 'GET');
+      expect(requests.single.url.path, '/api/v1/llm-prompt-templates');
+      expect(requests.single.url.queryParameters, {'model': model});
+      expect(templates.map((template) => template.toJson()).toList(), payloads);
+      expect(templates.map((template) => template.matched), [
+        'model',
+        'provider',
+        'universal',
+      ]);
+      await api.getPromptTemplates();
+      expect(requests, hasLength(2));
+      expect(requests.last.url.hasQuery, isFalse);
+    },
+  );
+
+  test('prompt template codecs preserve server recommendation metadata', () {
+    final payload = <String, dynamic>{
+      'id': 'recommended',
+      'name': 'Recommended',
+      'description': 'Server ranked',
+      'modelPatterns': ['vendor/*'],
+      'family': 'vendor',
+      'matched': 'provider',
+      'category': 'chat',
+      'specificity': 'provider',
+      'sourceLicense': 'MIT',
+      'content': '<plain-text>\nKeep original content.',
+    };
+    expect(LlmPromptTemplate.fromJson(payload).toJson(), payload);
+  });
+
+  test('prompt templates match explicit model patterns only', () {
+    final template = LlmPromptTemplate.fromJson({
+      'id': 'neutral',
+      'name': 'Neutral',
+      'description': 'Generic style',
+      'modelPatterns': ['provider/*-chat', 'other/exact'],
+      'family': 'general',
+      'sourceLicense': 'CC0',
+      'content': 'Use clear language.',
+    });
+    expect(template.matchesModel('provider/model-chat'), isTrue);
+    expect(template.matchesModel('provider/model-reasoner'), isFalse);
+    expect(template.matchesModel('other/exact'), isTrue);
+  });
 
   test(
     'successful non-object responses are rejected rather than silently accepted',

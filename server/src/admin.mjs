@@ -27,11 +27,12 @@ const MAX_SESSIONS=256;
 const TTL=8*60*60*1000;
 const safeEqual=(a,b)=>typeof a==='string' && /^[A-Za-z0-9_-]{43}$/.test(a) && typeof b==='string' && a.length===b.length && timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const allowedRoutes = [
-  ['GET', /^\/(?:me|stats|llm-api-profiles|characters|media-configs|conversations)$/],
+  ['GET', /^\/(?:me|stats|llm-api-profiles|llm-prompt-templates|characters|media-configs|conversations)$/],
   ['POST', /^\/(?:llm-api-profiles|characters|character-avatars|conversations)$/],
   ['PUT|DELETE', /^\/(?:llm-api-profiles|characters)\/[^/]+$/],
-  ['GET', /^\/llm-api-profiles\/[^/]+\/(?:models|model-prompts)$/],
+  ['GET', /^\/llm-api-profiles\/[^/]+\/(?:models|model-prompts|model-generation)$/],
   ['PUT', /^\/llm-api-profiles\/[^/]+\/model-prompts$/],
+  ['PUT', /^\/llm-api-profiles\/[^/]+\/model-generation$/],
   ['PUT', /^\/media-configs\/[^/]+$/],
   ['GET|PUT', /^\/characters\/[^/]+\/voice$/],
   ['GET', /^\/characters\/[^/]+\/album$/],

@@ -13,6 +13,209 @@ class YaojingApiException implements Exception {
   String toString() => message;
 }
 
+enum ReasoningEffort { providerDefault, off, minimal, low, medium, high }
+
+/// Optional per-request generation controls. Null means use the provider default.
+class LlmGenerationOptions {
+  const LlmGenerationOptions({
+    this.temperature,
+    this.topP,
+    this.maxTokens,
+    this.frequencyPenalty,
+    this.presencePenalty,
+    this.reasoningEffort,
+  });
+
+  final double? temperature;
+  final double? topP;
+  final int? maxTokens;
+  final double? frequencyPenalty;
+  final double? presencePenalty;
+  final ReasoningEffort? reasoningEffort;
+
+  void validate() {
+    void check(
+      String name,
+      num? value,
+      num minimum,
+      num maximum, {
+      bool integer = false,
+    }) {
+      if (value == null) return;
+      if (!value.isFinite ||
+          value < minimum ||
+          value > maximum ||
+          (integer && value % 1 != 0)) {
+        throw FormatException('Invalid $name value.');
+      }
+    }
+
+    check('temperature', temperature, 0, 2);
+    check('top_p', topP, 0, 1);
+    check('max_tokens', maxTokens, 1, 128000, integer: true);
+    check('frequency_penalty', frequencyPenalty, -2, 2);
+    check('presence_penalty', presencePenalty, -2, 2);
+  }
+
+  Map<String, dynamic> toJson() {
+    validate();
+    return {
+      if (temperature != null) 'temperature': temperature,
+      if (topP != null) 'top_p': topP,
+      if (maxTokens != null) 'max_tokens': maxTokens,
+      if (frequencyPenalty != null) 'frequency_penalty': frequencyPenalty,
+      if (presencePenalty != null) 'presence_penalty': presencePenalty,
+      if (reasoningEffort != null &&
+          reasoningEffort != ReasoningEffort.providerDefault)
+        'reasoning_effort': reasoningEffort!.name,
+    };
+  }
+
+  factory LlmGenerationOptions.fromJson(Map<String, dynamic> json) =>
+      LlmGenerationOptions(
+        temperature: (json['temperature'] as num?)?.toDouble(),
+        topP: (json['top_p'] as num?)?.toDouble(),
+        maxTokens: (json['max_tokens'] as num?)?.toInt(),
+        frequencyPenalty: (json['frequency_penalty'] as num?)?.toDouble(),
+        presencePenalty: (json['presence_penalty'] as num?)?.toDouble(),
+        reasoningEffort: ReasoningEffort.values
+            .asNameMap()[json['reasoning_effort']],
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LlmGenerationOptions &&
+      other.temperature == temperature &&
+      other.topP == topP &&
+      other.maxTokens == maxTokens &&
+      other.frequencyPenalty == frequencyPenalty &&
+      other.presencePenalty == presencePenalty &&
+      other.reasoningEffort == reasoningEffort;
+
+  @override
+  int get hashCode => Object.hash(
+    temperature,
+    topP,
+    maxTokens,
+    frequencyPenalty,
+    presencePenalty,
+    reasoningEffort,
+  );
+}
+
+class LlmModelGeneration {
+  const LlmModelGeneration({
+    required this.modelId,
+    required this.dialect,
+    required this.parameters,
+    this.supportedReasoningEfforts = const [],
+  });
+
+  final String modelId;
+  final String? dialect;
+  final LlmGenerationOptions parameters;
+  final List<String> supportedReasoningEfforts;
+
+  factory LlmModelGeneration.fromJson(Map<String, dynamic> json) {
+    final capabilities = json['capabilities'];
+    final rawEfforts = capabilities is Map
+        ? capabilities['reasoning_efforts']
+        : json['supportedReasoningEfforts'];
+    return LlmModelGeneration(
+      modelId: json['modelId']?.toString() ?? '',
+      dialect: json['dialect']?.toString(),
+      parameters: LlmGenerationOptions.fromJson(
+        json['parameters'] is Map
+            ? Map<String, dynamic>.from(json['parameters'] as Map)
+            : const {},
+      ),
+      supportedReasoningEfforts: rawEfforts is List
+          ? rawEfforts.whereType<String>().toList(growable: false)
+          : const [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'modelId': modelId,
+    if (dialect != null) 'dialect': dialect,
+    'parameters': parameters.toJson(),
+  };
+}
+
+class LlmPromptTemplate {
+  const LlmPromptTemplate({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.modelPatterns,
+    required this.family,
+    required this.sourceLicense,
+    required this.content,
+    this.matched,
+    this.category = '',
+    this.specificity = '',
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final List<String> modelPatterns;
+  final String family;
+  final String sourceLicense;
+  final String content;
+  final String? matched;
+  final String category;
+  final String specificity;
+
+  factory LlmPromptTemplate.fromJson(Map<String, dynamic> json) =>
+      LlmPromptTemplate(
+        id: json['id']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        description: json['description']?.toString() ?? '',
+        modelPatterns: json['modelPatterns'] is List
+            ? (json['modelPatterns'] as List).whereType<String>().toList()
+            : const [],
+        family: json['family']?.toString() ?? '',
+        sourceLicense: json['sourceLicense']?.toString() ?? '',
+        content: json['content']?.toString() ?? '',
+        matched: json['matched']?.toString(),
+        category: json['category']?.toString() ?? '',
+        specificity: json['specificity']?.toString() ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'description': description,
+    'modelPatterns': modelPatterns,
+    'family': family,
+    'sourceLicense': sourceLicense,
+    'content': content,
+    if (matched != null) 'matched': matched,
+    'category': category,
+    'specificity': specificity,
+  };
+
+  bool matchesModel(String modelId) {
+    if (modelPatterns.isEmpty) return true;
+    final candidate = modelId.toLowerCase();
+    return modelPatterns.any((pattern) {
+      final value = pattern.toLowerCase();
+      if (value == '*') return true;
+      if (!value.contains('*')) return value == candidate;
+      final parts = value.split('*');
+      var offset = 0;
+      for (var i = 0; i < parts.length; i++) {
+        final part = parts[i];
+        final index = candidate.indexOf(part, offset);
+        if (index < 0 || (i == 0 && index != 0)) return false;
+        offset = index + part.length;
+      }
+      return parts.last.isEmpty || candidate.endsWith(parts.last);
+    });
+  }
+}
+
 class YaojingServerApi {
   YaojingServerApi({http.Client? client, FlutterSecureStorage? storage})
     : _client = client ?? http.Client(),
@@ -115,6 +318,29 @@ class YaojingServerApi {
   }
 
   Future<Map<String, dynamic>> get(String path) => _send('GET', path);
+  Future<Map<String, dynamic>> getModelGeneration(String profilePath) =>
+      get('$profilePath/model-generation');
+  Future<Map<String, dynamic>> saveModelGeneration(
+    String profilePath,
+    LlmModelGeneration settings,
+  ) => put('$profilePath/model-generation', settings.toJson());
+  Future<List<LlmPromptTemplate>> getPromptTemplates({String? model}) async {
+    final query = model == null
+        ? ''
+        : '?${Uri(queryParameters: {'model': model}).query}';
+    final result = await get('/llm-prompt-templates$query');
+    final items = result['items'];
+    if (items is! List) {
+      throw const FormatException('服务器返回了无效的模板列表。');
+    }
+    return items
+        .whereType<Map>()
+        .map(
+          (item) => LlmPromptTemplate.fromJson(Map<String, dynamic>.from(item)),
+        )
+        .toList(growable: false);
+  }
+
   Future<http.Response> getBytes(String path) async {
     final response = await http.Response.fromStream(
       await _client

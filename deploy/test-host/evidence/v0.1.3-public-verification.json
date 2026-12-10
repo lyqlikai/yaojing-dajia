@@ -1,0 +1,146 @@
+{
+  "verifiedAt": "2026-12-06T01:16:49.667627+00:00",
+  "baseUrl": "https://chat.mfpf.kdns.fr",
+  "tlsValidated": true,
+  "redirectsRefused": true,
+  "credentialsSent": false,
+  "passed": 13,
+  "checks": [
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "requestBytes": 0,
+      "status": 200,
+      "json": {
+        "status": "ok"
+      },
+      "cfRay": "a6577265be4e64b6-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a6577268cb87545f-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657726bd81ae16d-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/conversations",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657726d088307e8-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/media-configs",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657726e2a39f97f-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-api-profiles",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a65772713cc8a661-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/stats",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a65772726ba42714-SJC"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/character-avatars",
+      "requestBytes": 2,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a65772758c56679d-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/character-avatars/00000000-0000-4000-8000-000000000000",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a6577278c922234f-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters/deployment-readonly-probe/album",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657727bda4c2d52-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/media/00000000-0000-4000-8000-000000000000",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657727d0f02eb26-SJC"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/character-avatars",
+      "requestBytes": 6990519,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657727e7e315e16-SJC"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/character-avatars",
+      "requestBytes": 7340033,
+      "status": 413,
+      "json": {
+        "statusCode": 413,
+        "code": "FST_ERR_CTP_BODY_TOO_LARGE",
+        "error": "Payload Too Large",
+        "message": "Request body is too large"
+      },
+      "cfRay": "a65772894bdd89cc-SJC"
+    }
+  ],
+  "ingressAcceptsMaximumAvatarRequest": true,
+  "over7MiBRejectedBy": "Fastify FST_ERR_CTP_BODY_TOO_LARGE",
+  "paidCalls": 0
+}

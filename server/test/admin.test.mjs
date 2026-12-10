@@ -51,6 +51,12 @@ test('cookie session setup, CSRF, owner binding, BFF reuse, logout and mobile se
  state=res.json(); cookie=res.headers['set-cookie'].split(';')[0];
  assert.equal((await req('/admin/api/v1/characters','POST',{name:'managed character'})).statusCode,201);
  assert.equal((await req('/admin/api/v1/characters')).json().items.length,1);
+ const profile=await req('/admin/api/v1/llm-api-profiles','POST',{name:'Settings profile',baseUrl:'https://example.com/v1',apiKey:'fixture-key',defaultModel:'model'});
+ assert.equal(profile.statusCode,201);
+ assert.equal((await req('/admin/api/v1/llm-prompt-templates')).statusCode,200);
+ const generation=await req(`/admin/api/v1/llm-api-profiles/${profile.json().id}/model-generation`,'PUT',{modelId:'model',dialect:'openai-compatible',parameters:{temperature:0}});
+ assert.equal(generation.statusCode,200,generation.body);
+ assert.equal((await req(`/admin/api/v1/llm-api-profiles/${profile.json().id}/model-generation`)).json().items[0].parameters.temperature,0);
  assert.equal((await app.inject({url:'/api/v1/characters',headers:{cookie}})).statusCode,401);
  assert.equal((await req('/admin/api/v1/conversations/x/messages','POST',{content:'no chat'})).statusCode,404);
  assert.equal((await req('/admin/api/v1/auth/login','POST',credentials)).statusCode,404);

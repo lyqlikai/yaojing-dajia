@@ -552,6 +552,161 @@ function master(items, base, selected, label = "新增") {
       el('small', {}, item.description || item.defaultModel || (item.members ? item.members.length + ' 位成员' : ''))],
       () => selectItem(section, item.id), item.id === selected ? 'active' : '')));
 }
+function modelPatternMatches(pattern, modelId) {
+  if (typeof pattern !== 'string' || !pattern || typeof modelId !== 'string') return false;
+  const escaped = pattern.split('*').map(part => part.replace(/[|\\{}()[\]^$+?.]/g, '\\$&')).join('.*');
+  try { return new RegExp('^' + escaped + '$', 'i').test(modelId); }
+  catch { return false; }
+}
+function promptTemplatePicker(modelId, promptInput) {
+  const wrap = el('section', {class:'template-picker', 'aria-label':'模板选择器'});
+  const select = el('select', {'aria-label':'提示词模板', disabled:''});
+  const preview = el('pre', {class:'template-preview', 'aria-label':'模板预览'});
+  const status = el('p', {class:'template-status', role:'status'}, '正在读取当前模型的推荐模板…');
+  const metadata = el('section', {class:'template-source', 'aria-label':'模板来源与匹配'});
+  const matchLabel = item => ({model:'模型匹配', provider:'提供商匹配', universal:'通用模板'})[item.matched] || '未标记匹配';
+  const choice = el('div', {class:'template-choice', 'aria-live':'polite'});
+  const hint = el('p', {class:'notice'}, '目录包含上游原文与通用示例，正文仅作为纯文本预览。模型匹配只是推荐，不保证兼容或改变服务商规则；请检查来源与许可。选择模板不会自动覆盖草稿、保存或启用提示词。');
+  wrap.append(el('h4', {}, '提示词模板推荐'), hint,
+    el('div', {class:'field'}, el('label', {}, '选择模板'), select), metadata, preview, choice, status);
+  let templates = [];
+  let selected = null;
+  const keep = () => {
+    choice.replaceChildren();
+    status.textContent = '已保留当前提示词草稿；选择模板不会修改它。';
+  };
+  const offerChoice = () => {
+    choice.replaceChildren(
+      el('p', {}, promptInput.value.trim() ? '替换当前提示词草稿？' : '将模板内容填入提示词草稿？'),
+      btn(promptInput.value.trim() ? '替换为所选模板' : '填入空白草稿', () => {
+        if (!selected) return;
+        promptInput.value = selected.content;
+        promptInput.dispatchEvent(new Event('input', {bubbles:true}));
+        choice.replaceChildren();
+        status.textContent = '模板已填入草稿；保存模型提示词后才会写入。';
+      }),
+      btn('保留当前草稿', keep));
+  };
+  select.addEventListener('change', () => {
+    selected = templates.find(item => item.id === select.value) || null;
+    preview.textContent = selected?.content ?? '';
+    metadata.replaceChildren();
+    if (!selected) { choice.replaceChildren(); return; }
+    const source = selected.source || {};
+    metadata.append(
+      el('p', {}, matchLabel(selected) + (selected.category === 'chat' ? ' · 对话向' : '') + (selected.family ? ' · 类别：' + selected.family : '')),
+      el('p', {}, '来源：' + (source.repo || '内置原创模板') + (source.path ? ' / ' + source.path : '')),
+      el('p', {}, '来源版本：' + (source.commit || '未提供固定修订')),
+      el('p', {}, '许可证 / 使用声明：' + (source.license || selected.sourceLicense || '未提供')),
+      source.contentSha256 ? el('p', {}, '原文 SHA-256：' + source.contentSha256) : null);
+    status.textContent = matchLabel(selected) + '；这不是兼容性保证。';
+    offerChoice();
+  });
+  const load = async () => {
+    select.disabled = true;
+    try {
+      const data = await get('/llm-prompt-templates?model=' + enc(modelId));
+      templates = Array.isArray(data.items) ? data.items.filter(item => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.content === 'string') : [];
+      select.replaceChildren(el('option', {value:''}, templates.length ? '选择一个模板…' : '暂无模板'));
+      for (const item of templates) {
+        select.append(el('option', {value:item.id}, item.name + ' · ' + matchLabel(item) + (item.category === 'chat' ? ' · 对话向' : '')));
+      }
+      select.disabled = templates.length === 0;
+      status.textContent = templates.length ? '选择模板查看预览。' : '目录中暂无可用模板。';
+    } catch (error) {
+      status.textContent = '模板目录加载失败；可以重试，不会影响当前提示词草稿。';
+      const retry = btn('重试加载模板', () => load());
+      choice.replaceChildren(retry);
+    }
+  };
+  void load();
+  return wrap;
+}
+async function modelGeneration(base, modelId) {
+  const key = state.scope + ':generation:' + modelId;
+  const panel = el('section', {class:'section generation-panel', 'aria-label':'模型生成参数'},
+    el('h3', {}, '生成参数'),
+    el('p', {class:'notice'}, '参数仅属于当前模型；留空表示不发送该值并使用服务商默认。推理级别只应选择该网关和模型文档明确支持的选项，格式兼容不代表上游支持。不会发送测试请求。'));
+  const status = el('p', {role:'status', 'aria-live':'polite'});
+  panel.append(status);
+  try {
+    const data = await get(base + '/model-generation');
+    const saved = (data.items || []).find(item => item.modelId === modelId) || {modelId, dialect:'', parameters:{}};
+    const initial = state.drafts.get(key) || {...saved, parameters:{...(saved.parameters || {})}};
+    const form = el('form', {'aria-label':'保存模型生成参数'});
+    const dialect = el('select', {name:'dialect', 'aria-label':'请求格式'},
+      el('option', {value:''}, '先选择请求格式…'),
+      el('option', {value:'openai-compatible'}, 'OpenAI 兼容格式'),
+      el('option', {value:'deepseek'}, 'DeepSeek 格式'));
+    dialect.value = initial.dialect || '';
+    const fields = el('div', {class:'fields'});
+    const specs = [
+      ['temperature','Temperature',0,2,'0–2；留空使用服务商默认'],
+      ['top_p','Top P',0,1,'0–1；留空使用服务商默认'],
+      ['max_tokens','最大输出 Token',1,128000,'1–128000 整数；留空使用服务商默认'],
+      ['frequency_penalty','Frequency penalty',-2,2,'-2–2；留空使用服务商默认'],
+      ['presence_penalty','Presence penalty',-2,2,'-2–2；留空使用服务商默认'],
+    ];
+    const inputs = new Map();
+    for (const [name, label, min, max, hint] of specs) {
+      const id = `generation-${name}-${++state.fieldId}`;
+      const input = el('input', {id, name, type:'number', min, max, step:name === 'max_tokens' ? 1 : 'any', value:initial.parameters?.[name] ?? ''});
+      inputs.set(name, input);
+      fields.append(el('div', {class:'field'}, el('label', {for:id}, label), input, el('small', {}, hint)));
+    }
+    const effortId = 'generation-reasoning-' + (++state.fieldId);
+    const effort = el('select', {id:effortId, name:'reasoning_effort', 'aria-label':'推理强度'},
+      el('option', {value:''}, '未设置 · 使用服务商默认'),
+      el('option', {value:'providerDefault'}, 'Provider default（不发送推理字段）'),
+      el('option', {value:'off'}, 'Off · 需上游明确支持'),
+      el('option', {value:'minimal'}, 'Minimal · 需上游明确支持'),
+      el('option', {value:'low'}, 'Low'), el('option', {value:'medium'}, 'Medium'), el('option', {value:'high'}, 'High'));
+    effort.value = initial.parameters?.reasoning_effort ?? '';
+    fields.append(el('div', {class:'field wide'}, el('label', {for:effortId}, '推理强度'), effort,
+      el('small', {}, 'DeepSeek 格式只接受 Off、Low、Medium、High；OpenAI 兼容格式的推理扩展取决于上游。Provider default 会省略推理字段。')));
+    const dialectWrap = el('div', {class:'field wide'}, el('label', {}, '请求格式'), dialect,
+      el('small', {}, '保存时必须明确选择。DeepSeek 格式会按 API 契约映射推理字段。'));
+    fields.prepend(dialectWrap);
+    const error = el('p', {class:'error', role:'alert'});
+    const draftStatus = el('span', {class:'draft'}, state.drafts.has(key) ? '未保存 · 草稿仅保留在此标签页' : '更改后请保存');
+    const save = el('button', {type:'submit', class:'primary'}, '保存生成参数');
+    const cancel = btn('取消更改', () => { state.drafts.delete(key); state.dirty = state.drafts.size > 0; render(); });
+    const read = () => ({modelId, dialect:dialect.value, parameters:Object.fromEntries([...inputs].map(([name,input])=>[name,input.value]).concat([['reasoning_effort',effort.value]]))});
+    const keep = () => { state.drafts.set(key, read()); state.dirty = true; draftStatus.textContent = '未保存 · 草稿仅保留在此标签页'; };
+    form.addEventListener('input', keep); form.addEventListener('change', keep);
+    form.append(fields, error, el('div', {class:'actions savebar'}, draftStatus, cancel, save));
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); error.textContent = '';
+      if (!dialect.value) { error.textContent = '请选择请求格式后再保存。'; return; }
+      const parameters = {};
+      for (const [name, input] of inputs) {
+        if (input.value === '') continue;
+        const value = Number(input.value), min = Number(input.min), max = Number(input.max);
+        if (!Number.isFinite(value) || value < min || value > max || (name === 'max_tokens' && !Number.isInteger(value))) {
+          error.textContent = `${name} 超出允许范围；修正后可以重试。`; return;
+        }
+        parameters[name] = value;
+      }
+      const selectedEffort = effort.value;
+      if (selectedEffort && dialect.value === 'deepseek' && !['off','low','medium','high'].includes(selectedEffort)) {
+        error.textContent = 'DeepSeek 格式仅支持 Off、Low、Medium、High；请明确更改推理强度。'; return;
+      }
+      if (selectedEffort) parameters.reasoning_effort = selectedEffort;
+      save.disabled = cancel.disabled = true;
+      try {
+        await write(base + '/model-generation', {modelId, dialect:dialect.value, parameters});
+        state.drafts.delete(key); state.dirty = state.drafts.size > 0;
+        status.textContent = '生成参数已保存。';
+        draftStatus.textContent = '已保存';
+      } catch (err) { error.textContent = err.message; draftStatus.textContent = '保存失败 · 草稿已保留，可直接重试'; }
+      finally { save.disabled = cancel.disabled = false; }
+    });
+    panel.append(form);
+  } catch (error) {
+    panel.replaceChildren(el('h3', {}, '生成参数'), errorBlock(error, () => modelGeneration(base, modelId)));
+  }
+  return panel;
+}
 async function profiles(main) {
   const items = (await get('/llm-api-profiles')).items;
   const id = state.selected.profiles || items[0]?.id || 'new';
@@ -611,12 +766,17 @@ async function profiles(main) {
     })), status);
   detail.append(models);
   if (selected) {
-    models.append(el('h3', {}, profile.name + ' / ' + selected),
-      editor({schema:schemas.prompt.filter(f => f.key !== 'modelId'),
-        key:state.scope + ':prompt:' + selected,
-        initial:prompts.find(p => p.modelId === selected) || {}, editing:true,
-        saveLabel:'保存此模型提示词', path:base + '/model-prompts',
-        transform:p => ({...p, modelId:selected})}));
+    const modelHeading = el('h3', {}, profile.name + ' / ' + selected);
+    models.append(modelHeading);
+    const promptForm = editor({schema:schemas.prompt.filter(f => f.key !== 'modelId'),
+      key:state.scope + ':prompt:' + selected,
+      initial:prompts.find(p => p.modelId === selected) || {}, editing:true,
+      saveLabel:'保存此模型提示词', path:base + '/model-prompts',
+      transform:p => ({...p, modelId:selected})});
+    models.append(promptForm);
+    const promptInput = promptForm.querySelector('[name="prompt"]');
+    models.append(promptTemplatePicker(selected, promptInput));
+    models.append(await modelGeneration(base, selected));
   }
   destructive(detail, '删除模型配置', base, () => { delete state.selected.profiles; return render(); });
 }

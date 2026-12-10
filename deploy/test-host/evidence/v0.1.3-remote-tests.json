@@ -1,0 +1,16 @@
+{
+  "gitSha": "ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "node": "v22.23.5",
+  "sourceFilesVerified": 24,
+  "lockedInstall": true,
+  "checkPassed": true,
+  "summary": [
+    "# tests 59",
+    "# pass 59",
+    "# fail 0",
+    "# cancelled 0",
+    "# skipped 0",
+    "# todo 0",
+    "# duration_ms 17331.076867"
+  ]
+}

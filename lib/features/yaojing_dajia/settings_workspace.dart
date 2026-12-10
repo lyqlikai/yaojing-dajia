@@ -235,9 +235,28 @@ class _ProfilePane extends StatefulWidget {
 class _PromptDraft {
   _PromptDraft(Map<String, dynamic>? item)
     : enabled = item?['enabled'] == true,
-      text = TextEditingController(text: item?['prompt']?.toString() ?? '');
+      text = TextEditingController(text: item?['prompt']?.toString() ?? ''),
+      parameters = Map<String, dynamic>.from(
+        item?['parameters'] is Map ? item!['parameters'] as Map : const {},
+      ),
+      dialect = item?['dialect']?.toString(),
+      supportedReasoningEfforts = item?['supportedReasoningEfforts'] is List
+          ? (item!['supportedReasoningEfforts'] as List)
+                .whereType<String>()
+                .toList()
+          : <String>[];
   bool enabled;
   final TextEditingController text;
+  final Map<String, dynamic> parameters;
+  String? dialect;
+  List<String> supportedReasoningEfforts;
+  LlmGenerationOptions get generationOptions =>
+      LlmGenerationOptions.fromJson(parameters);
+  set generationOptions(LlmGenerationOptions value) {
+    parameters
+      ..clear()
+      ..addAll(value.toJson());
+  }
 }
 
 class _ProfilePaneState extends State<_ProfilePane> {
@@ -261,9 +280,12 @@ class _ProfilePaneState extends State<_ProfilePane> {
   );
   final _key = TextEditingController();
   final _manual = TextEditingController();
+  final Map<String, TextEditingController> _parameterFields = {};
   final Map<String, _PromptDraft> _drafts = {};
-  List<Map<String, dynamic>> _models = [], _prompts = [];
+  final Map<String, List<Map<String, dynamic>>> _templatesByModel = {};
+  List<Map<String, dynamic>> _models = [], _prompts = [], _generation = [];
   String? _active, _error, _notice;
+  String? _pendingTemplate;
   bool _saving = false, _discovering = false, _loadingPrompt = false;
   String get _path =>
       '/llm-api-profiles/${Uri.encodeComponent(_saved!['id'].toString())}';
@@ -275,7 +297,15 @@ class _ProfilePaneState extends State<_ProfilePane> {
 
   @override
   void dispose() {
-    for (final c in [_name, _url, _model, _headers, _key, _manual]) {
+    for (final c in [
+      _name,
+      _url,
+      _model,
+      _headers,
+      _key,
+      _manual,
+      ..._parameterFields.values,
+    ]) {
       c.dispose();
     }
     for (final d in _drafts.values) {
@@ -359,7 +389,10 @@ class _ProfilePaneState extends State<_ProfilePane> {
     final id = model.trim();
     if (id.isEmpty || _saved == null || _loadingPrompt || _saving) return;
     if (_drafts.containsKey(id)) {
-      setState(() => _active = id);
+      setState(() {
+        _active = id;
+        _pendingTemplate = null;
+      });
       return;
     }
     setState(() {
@@ -367,17 +400,40 @@ class _ProfilePaneState extends State<_ProfilePane> {
       _error = null;
     });
     try {
-      final result = await widget.api.get('$_path/model-prompts');
+      final results = await Future.wait<dynamic>([
+        widget.api.get('$_path/model-prompts'),
+        widget.api.getModelGeneration(_path),
+        widget.api.getPromptTemplates(model: id),
+      ]);
       if (!mounted) return;
       setState(() {
-        _prompts = _rows(result['items']);
-        _drafts[id] = _PromptDraft(
-          _prompts.where((p) => p['modelId'] == id).firstOrNull,
-        );
+        final promptItems = _rows(results[0]['items']);
+        _prompts = promptItems;
+        _generation = _rows(results[1]['items']);
+        _templatesByModel[id] = (results[2] as List<LlmPromptTemplate>)
+            .map((template) => template.toJson())
+            .toList(growable: false);
+        final item = promptItems.where((p) => p['modelId'] == id).firstOrNull;
+        final generation = _generation
+            .where((p) => p['modelId'] == id)
+            .firstOrNull;
+        _drafts[id] = _PromptDraft({
+          ...?item,
+          'parameters': generation?['parameters'] is Map
+              ? generation!['parameters']
+              : const {},
+          'dialect': generation?['dialect'],
+          'supportedReasoningEfforts': generation == null
+              ? const []
+              : LlmModelGeneration.fromJson(
+                  generation,
+                ).supportedReasoningEfforts,
+        });
         _active = id;
+        _pendingTemplate = null;
       });
     } catch (_) {
-      if (mounted) setState(() => _error = '提示词加载失败，请重新选择模型重试。未覆盖已有草稿。');
+      if (mounted) setState(() => _error = '模型配置加载失败，请重新选择模型重试。已有草稿未覆盖。');
     } finally {
       if (mounted) setState(() => _loadingPrompt = false);
     }
@@ -399,6 +455,279 @@ class _ProfilePaneState extends State<_ProfilePane> {
         _notice = '模型提示词已保存';
       });
     });
+  }
+
+  Future<void> _saveGeneration(_PromptDraft draft) async {
+    await _run(() async {
+      await widget.api.saveModelGeneration(
+        _path,
+        LlmModelGeneration(
+          modelId: _active!,
+          dialect: draft.dialect!,
+          parameters: draft.generationOptions,
+        ),
+      );
+      if (mounted) setState(() => _notice = '模型生成参数已保存');
+    });
+  }
+
+  Widget _generationEditor(_PromptDraft draft) {
+    final options = draft.generationOptions;
+    TextEditingController field(String key, num? value) =>
+        _parameterFields.putIfAbsent(
+          '$_active-$key',
+          () => TextEditingController(text: value?.toString() ?? ''),
+        );
+    final numeric = <String, (String, num?)>{
+      'temperature': ('温度（0–2）', options.temperature),
+      'top_p': ('Top P（0–1）', options.topP),
+      'max_tokens': ('最大输出 token（1–128000）', options.maxTokens),
+      'frequency_penalty': ('频率惩罚（-2–2）', options.frequencyPenalty),
+      'presence_penalty': ('存在惩罚（-2–2）', options.presencePenalty),
+    };
+    String? validateNumber(String key, String value) {
+      if (value.trim().isEmpty) return null;
+      final parsed = num.tryParse(value);
+      if (parsed == null || !parsed.isFinite) return '请输入有限数字。';
+      final limits = <String, (num, num)>{
+        'temperature': (0, 2),
+        'top_p': (0, 1),
+        'max_tokens': (1, 128000),
+        'frequency_penalty': (-2, 2),
+        'presence_penalty': (-2, 2),
+      }[key]!;
+      if (parsed < limits.$1 || parsed > limits.$2) {
+        return '请输入 ${limits.$1}–${limits.$2} 范围内的值。';
+      }
+      if (key == 'max_tokens' && parsed % 1 != 0) {
+        return '最大输出 token 必须是整数。';
+      }
+      return null;
+    }
+
+    final dialect =
+        const {'openai-compatible', 'deepseek'}.contains(draft.dialect)
+        ? draft.dialect
+        : null;
+    final availableEfforts = draft.supportedReasoningEfforts
+        .where(
+          (effort) => const {
+            'off',
+            'minimal',
+            'low',
+            'medium',
+            'high',
+          }.contains(effort),
+        )
+        .toList(growable: false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 20),
+        DropdownButtonFormField<String>(
+          key: ValueKey('generation-dialect-$_active'),
+          initialValue: dialect,
+          decoration: const InputDecoration(
+            labelText: '参数方言',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(
+              value: 'openai-compatible',
+              child: Text('OpenAI 兼容'),
+            ),
+            DropdownMenuItem(value: 'deepseek', child: Text('DeepSeek')),
+          ],
+          onChanged: _saving
+              ? null
+              : (value) => setState(() => draft.dialect = value),
+        ),
+        for (final entry in numeric.entries)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(entry.value.$1),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: ValueKey('generation-${entry.key}-$_active'),
+                  enabled: !_saving,
+                  controller: field(entry.key, entry.value.$2),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                  ),
+                  validator: (value) => validateNumber(entry.key, value ?? ''),
+                  onChanged: (value) {
+                    final n = num.tryParse(value);
+                    final values = {...draft.parameters};
+                    if (value.isEmpty || n == null) {
+                      values.remove(entry.key);
+                    } else {
+                      if (n.isFinite) values[entry.key] = n;
+                    }
+                    setState(() {
+                      draft.parameters
+                        ..clear()
+                        ..addAll(values);
+                    });
+                  },
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 20),
+        DropdownButtonFormField<String>(
+          key: ValueKey('generation-reasoning-$_active'),
+          initialValue: availableEfforts.contains(options.reasoningEffort?.name)
+              ? options.reasoningEffort?.name
+              : 'providerDefault',
+          decoration: const InputDecoration(
+            labelText: '推理强度（可选）',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: 'providerDefault',
+              child: Text('服务商默认'),
+            ),
+            for (final effort in ['off', 'minimal', 'low', 'medium', 'high'])
+              if (availableEfforts.contains(effort))
+                DropdownMenuItem(value: effort, child: Text(effort)),
+          ],
+          onChanged: _saving || availableEfforts.isEmpty
+              ? null
+              : (value) => setState(() {
+                  final values = {...draft.parameters};
+                  if (value == null || value == 'providerDefault') {
+                    values.remove('reasoning_effort');
+                  } else {
+                    values['reasoning_effort'] = value;
+                  }
+                  draft.generationOptions = LlmGenerationOptions.fromJson(
+                    values,
+                  );
+                }),
+        ),
+        if (availableEfforts.isEmpty) const Text('服务端未声明推理能力；强度选项不可用。'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton(
+            onPressed: _saving || dialect == null
+                ? null
+                : () {
+                    for (final entry in numeric.entries) {
+                      final error = validateNumber(
+                        entry.key,
+                        field(entry.key, entry.value.$2).text,
+                      );
+                      if (error != null) {
+                        setState(() => _error = error);
+                        return;
+                      }
+                    }
+                    _saveGeneration(draft);
+                  },
+            child: const Text('保存生成参数'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _templateSelector(_PromptDraft draft) {
+    // The model-filtered endpoint owns matching and recommendation order.
+    final candidates = _templatesByModel[_active] ?? const [];
+    String label(Map<String, dynamic> item) {
+      final name = item['name']?.toString() ?? '未命名模板';
+      final recommendation = switch (item['matched']) {
+        'model' => '模型推荐',
+        'provider' => '服务商推荐',
+        'universal' => '通用推荐',
+        _ => null,
+      };
+      return recommendation == null ? name : '$name · $recommendation';
+    }
+
+    final selected = candidates
+        .where((item) => item['id'] == _pendingTemplate)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey('prompt-template-$_active'),
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: '提示词模板',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final item in candidates)
+              DropdownMenuItem(
+                value: item['id']?.toString(),
+                child: Text(label(item), overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: _saving
+              ? null
+              : (value) => setState(() => _pendingTemplate = value),
+        ),
+        if (candidates.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text('没有适用于此模型的安全模板。'),
+          ),
+        if (selected != null) ...[
+          const SizedBox(height: 8),
+          Text(selected['description']?.toString() ?? ''),
+          if ((selected['sourceLicense']?.toString() ?? '').isNotEmpty)
+            Text('来源许可：${selected['sourceLicense']}'),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 160),
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(selected['content']?.toString() ?? ''),
+            ),
+          ),
+          if (draft.text.text.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text('现有草稿有内容。替换前请确认；取消不会改动草稿。'),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => _pendingTemplate = null),
+                  child: const Text('保留现有草稿'),
+                ),
+                OutlinedButton(
+                  onPressed: () => setState(() {
+                    draft.text.text = selected['content']?.toString() ?? '';
+                    _pendingTemplate = null;
+                  }),
+                  child: const Text('确认替换草稿'),
+                ),
+              ],
+            ),
+          ] else
+            TextButton(
+              onPressed: () => setState(() {
+                draft.text.text = selected['content']?.toString() ?? '';
+                _pendingTemplate = null;
+              }),
+              child: const Text('填入草稿'),
+            ),
+        ],
+      ],
+    );
   }
 
   Widget _field(
@@ -570,6 +899,19 @@ class _ProfilePaneState extends State<_ProfilePane> {
               const Text(
                 '优先级系统提示词在此 API 与模型的每次文本调用中置于人设之前（含私聊、群聊及摘要）。不会修改人设或历史，也不代表可以覆盖服务商安全规则或其指令层级。',
               ),
+              const SizedBox(height: 16),
+              Text('生成参数（可选）', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 4),
+              const Text('留空使用服务商默认值；设置为 0 与留空不同。此处只保存本模型的参数，不会自动启用。'),
+              _generationEditor(draft),
+              const SizedBox(height: 16),
+              Text(
+                '提示词模板（仅填入草稿）',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 4),
+              const Text('模板仅填入草稿；不启用提示词，也不会自动保存。'),
+              _templateSelector(draft),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('启用优先级系统提示词'),

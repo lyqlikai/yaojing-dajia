@@ -1,0 +1,55 @@
+{
+  "current": "releases/ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "counts": {
+    "users": 1,
+    "characters": 0,
+    "conversations": 0,
+    "messages": 0,
+    "media_assets": 0,
+    "media_tasks": 0
+  },
+  "dataFiles": 3,
+  "dataBytes": 278920,
+  "dataFileModes": [
+    "600"
+  ],
+  "secrets": {
+    "cloudflare-tunnel-token": {
+      "mode": "600"
+    },
+    "master-key": {
+      "mode": "600"
+    },
+    "setup-token": {
+      "mode": "600"
+    }
+  },
+  "tables": [
+    "character_avatars",
+    "characters",
+    "conversation_members",
+    "conversations",
+    "generation_job_events",
+    "generation_job_members",
+    "generation_jobs",
+    "llm_api_profiles",
+    "media_assets",
+    "media_character_voices",
+    "media_configs",
+    "media_messages",
+    "media_tasks",
+    "memories",
+    "messages",
+    "provider_requests",
+    "sessions",
+    "summaries",
+    "users"
+  ],
+  "ingress": {
+    "observedConfiguration": true,
+    "hostname": true,
+    "loopbackService": true,
+    "catchAll404": true
+  },
+  "tunnelReady": 200
+}

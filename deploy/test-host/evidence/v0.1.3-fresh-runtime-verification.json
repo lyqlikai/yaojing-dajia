@@ -1,0 +1,82 @@
+{
+  "verifiedAt": "2026-12-06T01:18:10.898Z",
+  "freshSsh": true,
+  "current": "releases/ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "gitSha": "ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "verifiedSourceFiles": 24,
+  "procCwdReadlinkHostView": "/home/container",
+  "appPidUnchangedSinceActivation": true,
+  "counts": {
+    "users": 1,
+    "sessions": 1,
+    "characters": 0,
+    "conversations": 0,
+    "messages": 0,
+    "provider_requests": 0,
+    "character_avatars": 0,
+    "media_messages": 0,
+    "media_tasks": 0,
+    "media_assets": 0
+  },
+  "allPreexistingRowsEqualBackup": true,
+  "liveDatabaseIntegrity": "ok",
+  "schema": [
+    {
+      "type": "table",
+      "name": "character_avatars",
+      "sql": "CREATE TABLE character_avatars (\n    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id),\n    mime TEXT NOT NULL, byte_length INTEGER NOT NULL, created_at TEXT NOT NULL\n  )"
+    },
+    {
+      "type": "index",
+      "name": "media_assets_album_order",
+      "sql": "CREATE INDEX media_assets_album_order ON media_assets(owner_id,created_at DESC,id DESC)"
+    },
+    {
+      "type": "table",
+      "name": "media_messages",
+      "sql": "CREATE TABLE media_messages (\n    task_id TEXT PRIMARY KEY REFERENCES media_tasks(id),\n    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,\n    owner_id TEXT NOT NULL REFERENCES users(id), asset_id TEXT NOT NULL REFERENCES media_assets(id)\n  )"
+    },
+    {
+      "type": "index",
+      "name": "media_tasks_character_album",
+      "sql": "CREATE INDEX media_tasks_character_album ON media_tasks(owner_id,character_id,kind,status,asset_id)"
+    }
+  ],
+  "backup": "/opt/yaojing-dajia/backups/v0.1.3-2026-12-06T01-16-17-867Z",
+  "secretContentsEqualBackup": true,
+  "allDataSecretBackupDirectories700": true,
+  "allDataSecretBackupFiles600": true,
+  "privatePathsChecked": 23,
+  "appListeners": [
+    "0100007F:0BB8"
+  ],
+  "localHealth": {
+    "status": 200,
+    "json": {
+      "status": "ok"
+    }
+  },
+  "tunnelReadiness": 200,
+  "ingress": {
+    "hostname": true,
+    "loopbackService": true,
+    "catchAll404": true
+  },
+  "state": {
+    "supervisor": 1641,
+    "since": "2026-12-06T01:16:17.988Z",
+    "updated": "2026-12-06T01:18:08.087Z",
+    "stopping": false,
+    "children": {
+      "app": {
+        "pid": 1648,
+        "restarts": 0
+      },
+      "tunnel": {
+        "pid": 1649,
+        "restarts": 0
+      }
+    }
+  },
+  "isolatedProbeCleaned": true
+}

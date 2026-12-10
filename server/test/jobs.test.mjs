@@ -36,6 +36,20 @@ async function completed(f, jobId) {
   return until(async () => { const r = await f.get(jobId); const j = r.json(); return ['succeeded','failed','cancelled','uncertain'].includes(j.status) && j; });
 }
 
+test('queued durable jobs freeze generation settings at acceptance', async t => {
+  let release; const gate=new Promise(resolve=>{release=resolve});
+  const calls=[];
+  const f=await fixture(t,{count:1,fetchImpl:async(url,options)=>{calls.push(JSON.parse(options.body));await gate;return response('fixed')}});
+  t.after(()=>release());
+  const p=f.chars[0].llmProfileId;
+  await f.app.inject({method:'PUT',url:`/api/v1/llm-api-profiles/${p}/model-generation`,headers:f.headers,payload:{modelId:f.chars[0].effectiveModel,dialect:'openai-compatible',parameters:{temperature:0,max_tokens:321}}});
+  const accepted=(await f.send()).json();
+  await f.app.inject({method:'PUT',url:`/api/v1/llm-api-profiles/${p}/model-generation`,headers:f.headers,payload:{modelId:f.chars[0].effectiveModel,dialect:'openai-compatible',parameters:{temperature:1,max_tokens:654}}});
+  await until(()=>calls.length===1);
+  assert.equal(calls[0].temperature,0);assert.equal(calls[0].max_tokens,321);
+  release();assert.equal((await completed(f,accepted.jobId)).status,'succeeded');
+});
+
 test('acceptance atomically persists one user message and job and deduplicates before ack', async t => {
   let release;
   const gate = new Promise(r => { release = r; });

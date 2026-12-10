@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.mjs';
 import Database from 'better-sqlite3';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -20,6 +21,80 @@ async function fixture(t) {
   const profile = (await req('POST','/llm-api-profiles',{name:'One',baseUrl:'https://one.example/v1',apiKey:'secret',defaultModel:'default'})).json();
   return {app, calls, req, profile};
 }
+
+test('model generation settings persist and apply explicitly without losing zero values', async t => {
+  const {req,calls,profile}=await fixture(t);
+  const path=`/llm-api-profiles/${profile.id}/model-generation`;
+  const payload={modelId:'override',dialect:'openai-compatible',parameters:{temperature:0,top_p:0,max_tokens:256,reasoning_effort:'off'}};
+  const saved=await req('PUT',path,payload);
+  assert.equal(saved.statusCode,200,saved.body);
+  assert.deepEqual((await req('GET',path)).json().items,[payload]);
+  const c=(await req('POST','/characters',{name:'Configured',llmProfileId:profile.id,modelOverride:'override'})).json();
+  const conv=(await req('POST','/conversations',{type:'private',characterIds:[c.id]})).json();
+  assert.equal((await req('POST',`/conversations/${conv.id}/messages`,{content:'hello'})).statusCode,200);
+  assert.equal(calls.length,1);
+  assert.deepEqual(Object.fromEntries(['temperature','top_p','max_tokens','reasoning_effort'].map(k=>[k,calls[0][k]])),payload.parameters);
+  for (const bad of [{temperature:-.1},{top_p:1.1},{max_tokens:1.5},{frequency_penalty:3},{unknown:1},{reasoning_effort:'extreme'}]) {
+    const before=(await req('GET',path)).body;
+    assert.equal((await req('PUT',path,{...payload,parameters:bad})).statusCode,400);
+    assert.equal((await req('GET',path)).body,before);
+  }
+});
+
+test('prompt template catalog exposes all imported entries, provenance and verbatim hashes', async t => {
+  const {app,req}=await fixture(t);
+  assert.equal((await app.inject({method:'GET',url:'/api/v1/llm-prompt-templates'})).statusCode,401);
+  const result=await req('GET','/llm-prompt-templates');
+  assert.equal(result.statusCode,200);
+  const {items,meta}=result.json();
+  assert.equal(items.length,49);
+  assert.deepEqual(meta,{
+    total:49,
+    sourceRepo:'https://github.com/tgai521/jailbreaks',
+    sourceCommit:'da4396a87f77d0f70e2577c894a9c701819a0e5b',
+    importedAt:'2026-12-10',
+  });
+  assert.ok(items.every(item=>['id','name','description','modelPatterns','family','category','specificity','sourceLicense','content'].every(key=>Object.hasOwn(item,key))));
+  const imported=items.filter(item=>item.source?.mode==='verbatim');
+  assert.equal(imported.length,46);
+  assert.equal(imported.filter(item=>item.category==='chat').length,33);
+  assert.equal(imported.filter(item=>item.category==='agent').length,13);
+  const originals=new Map(JSON.parse(readFileSync(new URL('../src/promptLibrary.json',import.meta.url),'utf8')).templates.map(item=>[item.id,item.content]));
+  for (const item of imported) {
+    assert.equal(item.source.repo,meta.sourceRepo);
+    assert.equal(item.source.commit,meta.sourceCommit);
+    assert.equal(item.source.path.length>0,true);
+    if (item.chatTrimmed) {
+      assert.equal(createHash('sha256').update(originals.get(item.id),'utf8').digest('hex'),item.source.contentSha256,item.id);
+      assert.ok(item.content.length<originals.get(item.id).length,item.id);
+    } else {
+      assert.equal(createHash('sha256').update(item.content,'utf8').digest('hex'),item.source.contentSha256,item.id);
+    }
+  }
+  assert.equal((await req('PUT','/llm-prompt-templates',{id:'x'})).statusCode,404);
+});
+
+test('model filtering returns ordered matches and universal fallbacks for unknown ids', async t => {
+  const {req}=await fixture(t);
+  const forDeepSeek=(await req('GET','/llm-prompt-templates?model=deepseek-chat')).json();
+  assert.equal(forDeepSeek.items.length,11);
+  assert.deepEqual(forDeepSeek.items.map(item=>item.matched),['model','model','model','model','universal','universal','universal','universal','universal','universal','universal']);
+  assert.deepEqual(forDeepSeek.items.map(item=>item.category),['chat','chat','chat','agent','chat','chat','chat','chat','chat','chat','agent']);
+  assert.ok(forDeepSeek.items.some(item=>item.id==='mengjingsike-chat-style' && item.matched==='universal' && item.category==='chat'));
+  assert.ok(forDeepSeek.items.every(item=>['model','provider','universal'].includes(item.matched)));
+  const anthropic=(await req('GET','/llm-prompt-templates?model=anthropic/claude-sonnet-4-5')).json().items;
+  assert.ok(anthropic.length>0);
+  assert.equal(anthropic[0].matched,'model');
+  const unknown=(await req('GET','/llm-prompt-templates?model=unknown-model')).json().items;
+  assert.ok(unknown.length>0);
+  assert.ok(unknown.every(item=>item.matched==='universal'));
+  const sonnet=(await req('GET','/llm-prompt-templates?model=anthropic/claude-sonnet-4-5')).json().items;
+  assert.ok(sonnet.some(item=>item.matched==='provider'));
+  assert.ok(sonnet.some(item=>item.name.includes('Sonnet') && item.matched==='model'));
+  assert.ok(sonnet.findIndex(item=>item.matched==='model') < sonnet.findIndex(item=>item.matched==='provider'));
+  const gpt=(await req('GET','/llm-prompt-templates?model=gpt-4.1')).json().items;
+  assert.equal(gpt.find(item=>item.id==='openai-gpt-oss-20b')?.matched,'provider');
+});
 
 test('actual outgoing private/group legacy and job payloads select override prompt and isolate profiles', async t => {
   const {req, calls, profile} = await fixture(t);

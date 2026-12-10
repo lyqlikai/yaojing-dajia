@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { payload, schemas } from "../admin/forms.mjs";
+test("profile edits omit masked secrets and write-only headers, new profiles require key", () => {
+  assert.deepEqual(
+    payload(
+      schemas.profile,
+      {
+        name: "工作",
+        baseUrl: "https://example.com/v1",
+        defaultModel: "m",
+        apiKey: "",
+        customHeaders: "",
+      },
+      true,
+    ),
+    { name: "工作", baseUrl: "https://example.com/v1", defaultModel: "m" },
+  );
+  assert.throws(
+    () =>
+      payload(
+        schemas.profile,
+        { name: "x", baseUrl: "https://example.com", apiKey: "" },
+        false,
+      ),
+    /密钥/,
+  );
+});

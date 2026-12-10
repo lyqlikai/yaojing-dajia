@@ -1,0 +1,85 @@
+{
+  "gitSha": "29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "verifiedAt": "2026-12-06T02:51:48.582Z",
+  "isolatedCopiedDatabase": true,
+  "liveAuthUntouched": true,
+  "transport": "real HTTP on ephemeral loopback port",
+  "restart": "closed/recreated createApp using same copied disk DB",
+  "deleteSemantics": "profile delete cascades; no standalone prompt DELETE route",
+  "checks": [
+    {
+      "name": "authenticated_profile_create",
+      "passed": true
+    },
+    {
+      "name": "read_initial_empty",
+      "passed": true
+    },
+    {
+      "name": "create_model_prompt",
+      "passed": true
+    },
+    {
+      "name": "update_model_prompt",
+      "passed": true
+    },
+    {
+      "name": "independent_model_entry",
+      "passed": true
+    },
+    {
+      "name": "second_profile_created",
+      "passed": true
+    },
+    {
+      "name": "profile_isolation",
+      "passed": true
+    },
+    {
+      "name": "unauthenticated_read_401",
+      "passed": true
+    },
+    {
+      "name": "unauthenticated_write_401",
+      "passed": true
+    },
+    {
+      "name": "invalid_write_400",
+      "passed": true
+    },
+    {
+      "name": "restart_persistence",
+      "passed": true
+    },
+    {
+      "name": "disable_clear_model_prompt",
+      "passed": true
+    },
+    {
+      "name": "delete_profile_cascades_prompts",
+      "passed": true
+    },
+    {
+      "name": "deleted_profile_404",
+      "passed": true
+    },
+    {
+      "name": "delete_second_profile",
+      "passed": true
+    },
+    {
+      "name": "no_probe_prompts_remain",
+      "passed": true
+    },
+    {
+      "name": "isolated_integrity_ok",
+      "passed": true
+    },
+    {
+      "name": "no_provider_calls",
+      "passed": true
+    }
+  ],
+  "paidCalls": 0,
+  "temporaryCopyCleaned": true
+}

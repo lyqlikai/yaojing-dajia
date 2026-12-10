@@ -1,0 +1,166 @@
+{
+  "verifiedAt": "2026-12-06T02:51:03.254Z",
+  "target": "root@nl-ams04.altare.global:25239",
+  "gitSha": "29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "previousRelease": "releases/ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "current": "releases/29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "backup": "/opt/yaojing-dajia/backups/v0.1.4-2026-12-06T02-51-02-595Z",
+  "sqliteBackupIntegrity": "ok",
+  "localReadyDowntimeMs": 1010,
+  "countsBefore": {
+    "character_avatars": 0,
+    "characters": 0,
+    "conversation_members": 0,
+    "conversations": 0,
+    "generation_job_events": 0,
+    "generation_job_members": 0,
+    "generation_jobs": 0,
+    "llm_api_profiles": 0,
+    "media_assets": 0,
+    "media_character_voices": 0,
+    "media_configs": 0,
+    "media_messages": 0,
+    "media_tasks": 0,
+    "memories": 0,
+    "messages": 0,
+    "provider_requests": 0,
+    "sessions": 1,
+    "summaries": 0,
+    "users": 1
+  },
+  "countsAfter": {
+    "character_avatars": 0,
+    "characters": 0,
+    "conversation_members": 0,
+    "conversations": 0,
+    "generation_job_events": 0,
+    "generation_job_members": 0,
+    "generation_jobs": 0,
+    "llm_api_profiles": 0,
+    "llm_model_prompts": 0,
+    "media_assets": 0,
+    "media_character_voices": 0,
+    "media_configs": 0,
+    "media_messages": 0,
+    "media_tasks": 0,
+    "memories": 0,
+    "messages": 0,
+    "provider_requests": 0,
+    "sessions": 1,
+    "summaries": 0,
+    "users": 1
+  },
+  "allExistingTableRowsUnchanged": true,
+  "existingSchemaUnchanged": true,
+  "addedSchema": [
+    {
+      "type": "table",
+      "name": "llm_model_prompts",
+      "tbl_name": "llm_model_prompts",
+      "sql": "CREATE TABLE llm_model_prompts (\n    profile_id TEXT NOT NULL REFERENCES llm_api_profiles(id) ON DELETE CASCADE,\n    model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,\n    prompt TEXT NOT NULL DEFAULT '', PRIMARY KEY(profile_id, model_id)\n  )"
+    }
+  ],
+  "mediaFilesRetained": 0,
+  "secretContentsUnchanged": true,
+  "secretModes": "600",
+  "supervisorScriptsUnchanged": true,
+  "processCwdDiagnostic": "/opt/yaojing-dajia/releases/29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "state": {
+    "supervisor": 2227,
+    "since": "2026-12-06T02:51:02.710Z",
+    "updated": "2026-12-06T02:51:02.717Z",
+    "stopping": false,
+    "children": {
+      "app": {
+        "pid": 2234,
+        "restarts": 0
+      },
+      "tunnel": {
+        "pid": 2235,
+        "restarts": 0
+      }
+    }
+  },
+  "localChecks": [
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-api-profiles/deployment-readonly-probe/model-prompts",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/llm-api-profiles/deployment-readonly-probe/model-prompts",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "status": 200,
+      "json": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/conversations",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/character-avatars/00000000-0000-4000-8000-000000000000",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/character-avatars",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters/deployment-readonly-probe/album",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/media/00000000-0000-4000-8000-000000000000",
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      }
+    }
+  ]
+}

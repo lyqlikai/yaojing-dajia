@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createApp } from "../src/app.mjs";
@@ -146,6 +146,81 @@ test("flat settings workspace keeps configuration on one route", async (t) => {
       await page.locator('.master').getByRole('button',{name:'Profile A'}).click();
       assert.equal(await page.getByLabel('API 密钥').inputValue(),''); same();
     });
+    await t.test('recommended prompt templates use the current model and preserve source text without saving or enabling',async()=>{
+      const reads=[];
+      const record=req=>{if(new URL(req.url()).pathname.endsWith('/llm-prompt-templates'))reads.push(new URL(req.url()));};
+      page.on('request',record);
+      await page.getByLabel('手动模型 ID').fill('deepseek/deepseek-v3'); await save('添加并编辑模型').click();
+      const selector=page.getByLabel('提示词模板');
+      await selector.locator('option[value="deepseek-deepseek-v3"]').waitFor({state:'attached'});
+      assert.equal(reads.at(-1)?.searchParams.get('model'),'deepseek/deepseek-v3');
+      const catalog=await page.evaluate(async()=> (await fetch('/admin/api/v1/llm-prompt-templates')).json());
+      assert.equal(catalog.items.length,49);
+      const library=JSON.parse(await readFile(new URL('../src/promptLibrary.json',import.meta.url),'utf8'));
+      const variants=JSON.parse(await readFile(new URL('../src/promptChatVariants.json',import.meta.url),'utf8'));
+      const excluded=new Set((variants.excluded??[]).map(item=>item.id));
+      assert.equal(library.templates.length,48);
+      assert.deepEqual(library.templates.filter(item=>excluded.has(item.id)).map(item=>item.id).sort(),['xai-grok-4-7','zhipu-ai-glm-zcode-5-3-agents'].sort());
+      for(const original of library.templates) {
+        const actual=catalog.items.find(item=>item.id===original.id);
+        if(excluded.has(original.id)) { assert.equal(actual,undefined,original.id+' 不应出现在聊天目录'); continue; }
+        assert.ok(actual,original.id);
+        const variant=variants.variants[original.id];
+        const expectedContent=variant?variant.chatContent:original.content;
+        assert.equal(actual.content.length,expectedContent.length,original.id+' length');
+        assert.equal(createHash('sha256').update(original.content).digest('hex'),original.source.contentSha256,original.id+' 原文 sha256 仍逐字收录');
+        if(variant) assert.equal(actual.chatTrimmed,true,original.id+' 精简标记'); else assert.equal(actual.chatTrimmed,undefined,original.id);
+        assert.deepEqual(actual.source,original.source);
+        assert.equal(actual.source.repo,library.sourceRepo);
+        assert.ok(actual.source.path && actual.source.license);
+        assert.equal(actual.source.mode,'verbatim');
+      }
+      const recommendation=await page.evaluate(async()=> (await fetch('/admin/api/v1/llm-prompt-templates?model=deepseek%2Fdeepseek-v3')).json());
+      assert.deepEqual(await selector.locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean)),recommendation.items.map(item=>item.id));
+      await page.getByLabel('优先级系统提示词',{exact:true}).fill('existing source draft');
+      const before=captured.length;
+      await selector.selectOption('deepseek-deepseek-v3');
+      const original=library.templates.find(item=>item.id==='deepseek-deepseek-v3');
+      assert.equal(await page.locator('.template-preview').textContent(),original.content);
+      assert.equal(await page.locator('.template-preview').evaluate(n=>n.tagName),'PRE');
+      assert.equal(await page.locator('.template-preview').locator('*').count(),0);
+      const metadata=page.getByRole('region',{name:'模板来源与匹配'});
+      assert.match(await metadata.textContent(),/模型匹配/);
+      for(const value of [original.source.repo,original.source.path,original.source.license])assert.ok((await metadata.textContent()).includes(value));
+      assert.equal(await page.getByLabel('优先级系统提示词',{exact:true}).inputValue(),'existing source draft');
+      await save('保留当前草稿').click();
+      assert.equal(await page.getByLabel('优先级系统提示词',{exact:true}).inputValue(),'existing source draft');
+      await selector.selectOption('deepseek-deepseek-v3'); await save('替换为所选模板').click();
+      assert.equal(await page.getByLabel('优先级系统提示词',{exact:true}).inputValue(),original.content);
+      assert.equal(await page.getByLabel('启用优先级系统提示词').isChecked(),false);
+      assert.equal(captured.length,before);
+      await page.getByRole('form',{name:'保存此模型提示词'}).getByRole('button',{name:'取消更改'}).click();
+      await page.getByLabel('选择实际模型').selectOption('shared-model');
+      await page.getByRole('heading',{name:'Profile A / shared-model'}).waitFor();
+      await page.getByLabel('提示词模板').locator('option[value="warm-listener"]').waitFor({state:'attached'});
+      assert.equal(reads.at(-1)?.searchParams.get('model'),'shared-model');
+      const unknown=await page.evaluate(async()=> (await fetch('/admin/api/v1/llm-prompt-templates?model=shared-model')).json());
+      assert.ok(unknown.items.length>0); assert.ok(unknown.items.every(item=>item.matched==='universal'));
+      assert.deepEqual(await page.getByLabel('提示词模板').locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean)),unknown.items.map(item=>item.id));
+      page.off('request',record); same();
+    });
+    await t.test('prompt templates require explicit replacement and never overwrite a dirty draft',async()=>{
+      await page.getByLabel('优先级系统提示词',{exact:true}).fill('existing draft');
+      const selector=page.getByLabel('提示词模板');
+      await selector.selectOption('warm-listener');
+      await page.getByText('保留当前草稿',{exact:true}).waitFor();
+      assert.equal(await page.getByLabel('优先级系统提示词',{exact:true}).inputValue(),'existing draft');
+      await save('替换为所选模板').click();
+      const prompt=await page.getByLabel('优先级系统提示词',{exact:true}).inputValue();
+      const template=(await page.evaluate(async()=> (await fetch('/admin/api/v1/llm-prompt-templates?model=shared-model')).json())).items.find(item=>item.id==='warm-listener');
+      assert.equal(prompt.length,template.content.length);
+      assert.equal(createHash('sha256').update(prompt).digest('hex'),createHash('sha256').update(template.content).digest('hex'));
+      assert.ok(template.sourceLicense);
+      assert.equal(await page.locator('.template-preview').evaluate(n=>n.tagName),'PRE');
+      assert.equal(await page.locator('#settings-pane').evaluate(n=>n.textContent.includes('<script>')),false);
+      assert.equal(providerCalls,0); same();
+      await page.getByRole('form',{name:'保存此模型提示词'}).getByRole('button',{name:'取消更改'}).click();
+    });
     await t.test('manual model add, independent unsaved prompt and default selection stay inline',async()=>{
       await page.getByLabel('手动模型 ID').fill('vendor/manual-model'); await save('添加并编辑模型').click();
       await page.getByRole('heading',{name:'Profile A / vendor/manual-model'}).waitFor();
@@ -162,6 +237,38 @@ test("flat settings workspace keeps configuration on one route", async (t) => {
       await save('保存连接配置').click(); await page.getByText('已保存',{exact:true}).waitFor();
       await page.waitForTimeout(80); assert.equal(await page.getByLabel('默认模型 ID').inputValue(),'vendor/manual-model'); same();
       assert.equal(providerCalls,0);
+    });
+    await t.test('generation settings persist by profile and actual model, preserve defaults and accept explicit zero',async()=>{
+      const generation=page.getByRole('form',{name:'保存模型生成参数'});
+      await page.getByLabel('Temperature').fill('0'); await page.getByLabel('推理强度').selectOption('off');
+      await page.getByLabel('请求格式').selectOption('openai-compatible');
+      await save('保存生成参数').click();
+      const panel=page.getByRole('region',{name:'模型生成参数'});
+      await panel.getByText('生成参数已保存。',{exact:true}).waitFor();
+      const record=captured.findLast(x=>x.path.endsWith('/model-generation'));
+      assert.equal(record.body.modelId,'vendor/manual-model');
+      assert.equal(record.body.parameters.temperature,0);
+      assert.equal(record.body.parameters.reasoning_effort,'off');
+      assert.equal(Object.hasOwn(record.body.parameters,'top_p'),false);
+      await page.reload(); await page.getByRole('heading',{name:'设置工作台',exact:true}).waitFor();
+      await nav('模型与提示词').click();
+      await page.getByLabel('推理强度').selectOption('providerDefault');
+      await page.getByLabel('请求格式').selectOption('openai-compatible');
+      await save('保存生成参数').click();
+      const defaultRecord=captured.findLast(x=>x.path.endsWith('/model-generation'));
+      assert.equal(defaultRecord.body.parameters.reasoning_effort,'providerDefault');
+      assert.equal(providerCalls,0);
+      await page.getByLabel('优先级系统提示词',{exact:true}).fill('A only'); await save('保存此模型提示词').click();
+      await page.getByText('已保存',{exact:true}).waitFor();
+    });
+    await t.test('generation readback failure does not replace loaded profile or model controls',async()=>{
+      await page.route('**/llm-api-profiles/*/model-generation',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"generation_unavailable"}'}));
+      await nav('模型与提示词').click();
+      await page.getByLabel('生成参数').getByRole('button',{name:'重试加载'}).waitFor();
+      assert.equal(await page.getByLabel('配置名称').inputValue(),'Profile A');
+      assert.equal(await page.getByLabel('选择实际模型').inputValue(),'vendor/manual-model'); same();
+      await page.unroute('**/llm-api-profiles/*/model-generation');
+      await nav('模型与提示词').click();
     });
     await t.test('discovery is explicit, populates model selection, and does not save credentials',async()=>{
       assert.equal(providerCalls,0); const before=captured.length;

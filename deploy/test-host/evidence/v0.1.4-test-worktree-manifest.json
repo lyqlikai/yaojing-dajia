@@ -1,0 +1,144 @@
+{
+  "gitSha": "29040be2139d7d124f6aaeb1aab3161d4f645d84",
+  "scope": "server/ and lib/features/yaojing_dajia/; target-only test fixture",
+  "archiveSha256": "dc38c232ebbe3ef3118443b8709b3b9d5ade2fc5dea608f9978083471e778649",
+  "files": {
+    "lib/features/yaojing_dajia/character_media.dart": {
+      "sha256": "242a77d96dd91718381b594e5b342488ae86db6f6218c48945383dbb8db57c8b",
+      "bytes": 11091
+    },
+    "lib/features/yaojing_dajia/client_app.dart": {
+      "sha256": "926625ca223ed9b65020135adff43a7aa1491b86e304837512d2e5fb7b068985",
+      "bytes": 113188
+    },
+    "lib/features/yaojing_dajia/configuration_editors.dart": {
+      "sha256": "70bd378b20df7150ba6e721e34f1d52e60e6a881512af104dc4f3b1e033dc395",
+      "bytes": 20571
+    },
+    "lib/features/yaojing_dajia/configuration_page.dart": {
+      "sha256": "15210783888eea3e04ca4907c2390f4f1b77c99b0a2ff327495e59ec91007eb0",
+      "bytes": 1345
+    },
+    "lib/features/yaojing_dajia/release_checker.dart": {
+      "sha256": "85926dd004ab0a24e5141951489b2d8ec34942aa8e990dee4f127682f5b186e8",
+      "bytes": 3040
+    },
+    "lib/features/yaojing_dajia/server_api.dart": {
+      "sha256": "f17a264cef3086ce1cb7780153ea13a181f32e9f53468862df907a9454328d0d",
+      "bytes": 7965
+    },
+    "server/.dockerignore": {
+      "sha256": "623dcd005d70c6762e679b22ac948d31fc0d97ee6c9594ea2deb4a45a1e58248",
+      "bytes": 63
+    },
+    "server/.env.example": {
+      "sha256": "156db2d176ff8b1e7e5d2c381f0f3ebcdd6ef6e0e3c5a440b0404deb10681730",
+      "bytes": 277
+    },
+    "server/.gitignore": {
+      "sha256": "623dcd005d70c6762e679b22ac948d31fc0d97ee6c9594ea2deb4a45a1e58248",
+      "bytes": 63
+    },
+    "server/Dockerfile": {
+      "sha256": "a92676dd30cdb7fca3a414913ac785edc02ec3c44aecc5f6c13066516d09b30e",
+      "bytes": 1003
+    },
+    "server/README.md": {
+      "sha256": "5830f8203bb442429b8c9ea3f89db2cfd7eae832467ee622ccf6434f56412ee4",
+      "bytes": 4139
+    },
+    "server/compose.yaml": {
+      "sha256": "461263b41fdf7ab2ded1abb7bfcf92ccc1800f4405f2f57958118004470299a2",
+      "bytes": 735
+    },
+    "server/package-lock.json": {
+      "sha256": "337c14e950c9a91b8868000179fe0b141aa6f135dc150deb8c2976cc444ffb05",
+      "bytes": 38992
+    },
+    "server/package.json": {
+      "sha256": "98284f94d77127ba3ed8122b2a31703caca97cff4fa2374b9ecd49e5302d73f4",
+      "bytes": 358
+    },
+    "server/src/app.mjs": {
+      "sha256": "e0df2a21947b4361fbe7704bbe082a3a7391281463424940e9e8a306ef26b17e",
+      "bytes": 39788
+    },
+    "server/src/index.mjs": {
+      "sha256": "d59ae4fea6d2231dda4311e963e42fffaeea6ee78a93f71c75290211c5bd1779",
+      "bytes": 924
+    },
+    "server/src/jobs.mjs": {
+      "sha256": "3829c236e75714b12ea1d8e2d31694bd9aa661b0f8dd3021aadf4830ffb164c2",
+      "bytes": 24944
+    },
+    "server/src/llmProfile.mjs": {
+      "sha256": "e182af03fa2ca3ec700ec193202e3883e54181ad3b7467b3cd8e6f8d1f5a6819",
+      "bytes": 2132
+    },
+    "server/src/media.mjs": {
+      "sha256": "705292a0bf92bd123c929e5cacb42bb7ad377880eb0aa76193def5489eae5367",
+      "bytes": 37571
+    },
+    "server/src/memories.mjs": {
+      "sha256": "5f37b237e3c3eed732c14fc19d7fec4b283f9c10a09e07f8203888958d1546cd",
+      "bytes": 7273
+    },
+    "server/src/modelPrompts.mjs": {
+      "sha256": "11b1df117fe258c33a2dec85bdef6219180c94d45c8376a3a112deb8abb6a6f7",
+      "bytes": 1979
+    },
+    "server/src/security.mjs": {
+      "sha256": "2ed924399d6a7396f318c1b5d5d020d5c5d68a3811c6533b03323df6dec25a19",
+      "bytes": 1728
+    },
+    "server/test/api.test.mjs": {
+      "sha256": "8d8fc1289345df6e1d536d8b646200eb61f107bc398c2e46fab5c388b67e841a",
+      "bytes": 6479
+    },
+    "server/test/character_photos.test.mjs": {
+      "sha256": "32b596ad07efb93fac834fee66b930b4090a94065738e06161d2165b23637bbf",
+      "bytes": 9438
+    },
+    "server/test/chat.test.mjs": {
+      "sha256": "1cb7c5380af5d862fdd498750d5e321a1c857bca4941cf28f98890629125c815",
+      "bytes": 4719
+    },
+    "server/test/configurationRoutes.test.mjs": {
+      "sha256": "0f1ed94840a33d888ad2ce6459650e627771ec4f8cfb9e77905d43d4575641df",
+      "bytes": 923
+    },
+    "server/test/context.test.mjs": {
+      "sha256": "6cd35ece32c1f40359f47f5a3e72101ddf1fd3da43ca8afeb58fd11450454cd9",
+      "bytes": 3535
+    },
+    "server/test/jobs.test.mjs": {
+      "sha256": "09b2352b5e5bf12045bdfb1e863d2555f9ae6b2285b2e7234c0c07e23ef9385a",
+      "bytes": 20337
+    },
+    "server/test/media.test.mjs": {
+      "sha256": "21115033dc6b82624607def01537b8a68a523783fcd4659dd7d3f17d410d68a0",
+      "bytes": 30256
+    },
+    "server/test/memories.test.mjs": {
+      "sha256": "b0edbe98ddd5d35b2594c273817651ddf51fc2a9466fc23fc7589785105de401",
+      "bytes": 12731
+    },
+    "server/test/modelPrompts.test.mjs": {
+      "sha256": "136736d1ffa301cd282b2d793b901d3e1bf4de2c5678154127d3f713410de0c6",
+      "bytes": 9921
+    },
+    "server/test/profile-security.test.mjs": {
+      "sha256": "6aef218af43716cbbde77d2ed9e550f531838c6927b27c422adc9255eba9ed1b",
+      "bytes": 1840
+    },
+    "server/test/stats.test.mjs": {
+      "sha256": "0f7bf43cd9270df8c1e3d6b95bf1cd02ad9a79bf6a0680c674e02d7a8d3bad2f",
+      "bytes": 848
+    }
+  },
+  "remoteReadback": {
+    "verifiedAt": "2026-12-06T02:51:46.408Z",
+    "verifiedFiles": 33,
+    "allSameSha": true
+  }
+}

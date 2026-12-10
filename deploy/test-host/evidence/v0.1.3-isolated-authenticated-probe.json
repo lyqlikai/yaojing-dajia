@@ -1,0 +1,46 @@
+{
+  "gitSha": "ea4036619cb67300e1f6324c9c4a07ebfd6c697d",
+  "isolatedCopiedDatabase": true,
+  "liveAuthUntouched": true,
+  "maximumDecodedAvatarBytes": 5242880,
+  "avatarRouteBodyLimitBytes": 7340032,
+  "checks": [
+    {
+      "name": "maximum_5MiB_avatar_over_real_HTTP",
+      "passed": true
+    },
+    {
+      "name": "owner_avatar_bytes",
+      "passed": true
+    },
+    {
+      "name": "foreign_owner_avatar_404",
+      "passed": true
+    },
+    {
+      "name": "unauthenticated_avatar_401",
+      "passed": true
+    },
+    {
+      "name": "assign_private_avatar",
+      "passed": true
+    },
+    {
+      "name": "authenticated_album_empty",
+      "passed": true
+    },
+    {
+      "name": "unauthenticated_album_401",
+      "passed": true
+    },
+    {
+      "name": "over_7MiB_body_413",
+      "passed": true
+    },
+    {
+      "name": "no_provider_calls",
+      "passed": true
+    }
+  ],
+  "paidCalls": 0
+}

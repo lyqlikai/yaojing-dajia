@@ -1,0 +1,141 @@
+{
+  "verifiedAt": "2026-12-06T02:51:26.832727+00:00",
+  "baseUrl": "https://chat.mfpf.kdns.fr",
+  "tlsValidated": true,
+  "redirectsRefused": true,
+  "credentialsSent": false,
+  "passed": 13,
+  "checks": [
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-api-profiles/deployment-readonly-probe/model-prompts",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd0b3c40c6ec-SJC"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/llm-api-profiles/deployment-readonly-probe/model-prompts",
+      "requestBytes": 47,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd0e3aa2133c-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "requestBytes": 0,
+      "status": 200,
+      "json": {
+        "status": "ok"
+      },
+      "cfRay": "a657fd0f58e02a56-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd129d18b701-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd15ca6e99a0-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/conversations",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd170ec1d116-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/media-configs",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd183e8dfabe-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-api-profiles",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd196c00c52e-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/stats",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd1aafa41354-SJC"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/character-avatars",
+      "requestBytes": 2,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd1bde86e865-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/character-avatars/00000000-0000-4000-8000-000000000000",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd1d1b7c5527-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/characters/deployment-readonly-probe/album",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd1e380767c1-SJC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/media/00000000-0000-4000-8000-000000000000",
+      "requestBytes": 0,
+      "status": 401,
+      "json": {
+        "error": "unauthorized"
+      },
+      "cfRay": "a657fd219dfa67e8-SJC"
+    }
+  ],
+  "paidCalls": 0
+}
