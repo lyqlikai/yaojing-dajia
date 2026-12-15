@@ -1,7 +1,8 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { decryptSecret } from './security.mjs';
 import { buildMemoryPrompt } from './memories.mjs';
-import { priorityMessages, effectiveGenerationParameters } from './modelPrompts.mjs';
+import { priorityMessages, effectiveGenerationParameters, resolveDialect } from './modelPrompts.mjs';
+import { buildChatRequest, createStreamDecoder } from './llmTransport.mjs';
 
 const id = () => randomBytes(16).toString('hex');
 const now = () => new Date().toISOString();
@@ -144,23 +145,23 @@ export function registerJobRoutes(app, { db, masterKey, fetchImpl, getCharacter,
       db.prepare('INSERT INTO provider_requests(id,character_id,profile_id,conversation_id,model,category,status,started_at) VALUES(?,?,?,?,?,?,?,?)').run(requestId,characterId,profile.id,job.conversation_id,character.effectiveModel,'chat','running',now());
       db.prepare("UPDATE generation_job_members SET status='running',request_id=? WHERE job_id=? AND character_id=?").run(requestId,jobId,characterId);
       emit(jobId, { type:'member.running', characterId });
-      const response = await abortable(fetchImpl(`${profile.base_url}/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { authorization: 'Bearer ' + decryptSecret(profile.encrypted_api_key, masterKey), 'content-type': 'application/json' }, body: JSON.stringify({ model: character.effectiveModel, messages, stream: true, stream_options: { include_usage: true }, ...acceptedGeneration }) }),signal);
+      const dialect = resolveDialect(db, profile.id, character.effectiveModel, profile.dialect);
+      const chatRequest = buildChatRequest({ dialect, baseUrl: profile.base_url, model: character.effectiveModel, apiKey: decryptSecret(profile.encrypted_api_key, masterKey), customHeaders: typeof profile.custom_headers === 'string' ? JSON.parse(profile.custom_headers || '{}') : (profile.custom_headers ?? {}), messages, parameters: acceptedGeneration, stream: true });
+      const response = await abortable(fetchImpl(chatRequest.url, { ...chatRequest.init, signal }),signal);
       if (!response.ok) { rejected = true; throw new Error('provider_error'); }
       if (!response.body) throw new Error('provider_error');
       let pending = ''; let finished = false; let chunks = 0;
       reader = response.body.getReader(); const decoder = new TextDecoder();
+      const decode = createStreamDecoder(dialect);
       const line = value => {
-        if (!value.startsWith('data:')) return;
-        const raw = value.slice(5).trim(); if (!raw) return;
-        if (raw === '[DONE]') { finished = true; return; }
-        const data = JSON.parse(raw);
-        if (data.choices?.some(c => c.finish_reason)) finished = true;
-        if (data.usage) usage = { promptTokens: data.usage.prompt_tokens ?? null, completionTokens: data.usage.completion_tokens ?? null, totalTokens: data.usage.total_tokens ?? null };
-        for (const choice of data.choices ?? []) if (typeof choice.delta?.content === 'string' && choice.delta.content) {
-          if (text.length + choice.delta.content.length > 131072 || ++chunks > 16384) throw new Error('output_limit_exceeded');
-          text += choice.delta.content;
+        const piece = decode.push(value); if (!piece) return;
+        if (piece.finishReason) finished = true;
+        if (Object.keys(decode.usage).length) usage = decode.usage;
+        if (piece.text) {
+          if (text.length + piece.text.length > 131072 || ++chunks > 16384) throw new Error('output_limit_exceeded');
+          text += piece.text;
           db.prepare('UPDATE generation_job_members SET text=?,usage_json=? WHERE job_id=? AND character_id=?').run(text,JSON.stringify(usage),jobId,characterId);
-          emit(jobId, { type:'delta', characterId, text:choice.delta.content });
+          emit(jobId, { type:'delta', characterId, text:piece.text });
         }
       };
       while (true) {

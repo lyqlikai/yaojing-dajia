@@ -33,8 +33,21 @@ export function normalizeProfile(input) {
     baseUrl: url.toString().replace(/\/$/, ''),
     apiKey,
     defaultModel,
+    dialect: normalizeDialect(input.dialect),
     customHeaders,
   };
+}
+
+/**
+ * Wire format for this profile. Gemini uses the native Generative Language
+ * endpoints; everything else uses OpenAI-shaped /chat/completions.
+ */
+export function normalizeDialect(value) {
+  if (value === undefined || value === null || value === '') return 'openai-compatible';
+  if (!['openai-compatible', 'deepseek', 'gemini'].includes(value)) {
+    throw new TypeError('Unsupported provider dialect.');
+  }
+  return value;
 }
 
 export function publicProfile(profile) {
@@ -43,6 +56,7 @@ export function publicProfile(profile) {
     name: profile.name,
     baseUrl: profile.baseUrl,
     defaultModel: profile.defaultModel,
+    dialect: profile.dialect ?? 'openai-compatible',
     hasApiKey: Boolean(profile.apiKey),
     apiKeyPreview: profile.apiKey ? '••••••' : '',
   };
