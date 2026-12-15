@@ -846,6 +846,7 @@ class _ProfilePaneState extends State<_ProfilePane> {
                     _field('默认模型 ID', _model),
                     DropdownButtonFormField<String>(
                       key: const ValueKey('profile-dialect'),
+                      isExpanded: true,
                       initialValue: const {
                         'openai-compatible',
                         'deepseek',
@@ -855,19 +856,31 @@ class _ProfilePaneState extends State<_ProfilePane> {
                           : 'openai-compatible',
                       decoration: const InputDecoration(
                         labelText: '接口协议',
-                        helperText:
-                            'Gemini 原生格式走 v1beta generateContent；Base URL 填站点根址或带 /v1 均可。',
-                        helperMaxLines: 2,
                       ),
                       items: const [
                         DropdownMenuItem(
                           value: 'openai-compatible',
-                          child: Text('OpenAI 兼容'),
+                          child: Text(
+                            'OpenAI 兼容',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        DropdownMenuItem(value: 'deepseek', child: Text('DeepSeek')),
+                        DropdownMenuItem(
+                          value: 'deepseek',
+                          child: Text(
+                            'DeepSeek',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         DropdownMenuItem(
                           value: 'gemini',
-                          child: Text('Gemini 原生'),
+                          child: Text(
+                            'Gemini 原生',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                       onChanged: _saving
@@ -875,6 +888,13 @@ class _ProfilePaneState extends State<_ProfilePane> {
                           : (value) => setState(
                               () => _dialect = value ?? 'openai-compatible',
                             ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 12),
+                      child: Text(
+                        'Gemini 原生走 v1beta 接口；Base URL 填站点根址或带 /v1 均可。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                     Wrap(
                       spacing: 12,
