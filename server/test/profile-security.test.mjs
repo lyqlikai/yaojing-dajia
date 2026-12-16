@@ -37,6 +37,7 @@ test('normalizes profile URLs and never exposes API keys in public profile objec
     name: 'Main API',
     baseUrl: 'https://api.example.com/v1',
     defaultModel: 'model-a',
+    dialect: 'openai-compatible',
     hasApiKey: true,
     apiKeyPreview: '••••••',
   });

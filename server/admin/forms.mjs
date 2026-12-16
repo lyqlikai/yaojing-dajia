@@ -42,6 +42,16 @@ export const schemas = {
       hint: "编辑时留空保留现有密钥；不会显示已保存的密钥。",
     }),
     f("defaultModel", "默认模型 ID"),
+    f("dialect", "接口协议", "select", {
+      options: [
+        ["openai-compatible", "OpenAI 兼容（/chat/completions）"],
+        ["deepseek", "DeepSeek"],
+        ["gemini", "Gemini 原生（v1beta generateContent）"],
+      ],
+      default: "openai-compatible",
+      optional: true,
+      hint: "Gemini 原生格式要求模型 ID 形如 gemini-4-neon；Base URL 填站点根地址或已带 /v1 的地址都可以。",
+    }),
     f("customHeaders", "自定义请求头", "json", {
       optional: true,
       hint: "写入 JSON 对象将替换全部请求头；留空保留，{} 清空。值不会从服务器读回。",
@@ -130,6 +140,7 @@ export function payload(schema, values, editing = false) {
   const out = {};
   for (const field of schema) {
     let value = values[field.key];
+    if (field.optional && field.type === "select" && !String(value ?? "").trim()) continue;
     if (field.secret) {
       if (!value?.trim()) {
         if (!editing) throw Error("请输入 API 密钥");

@@ -102,6 +102,15 @@ export function generationParameters(db, profileId, modelId) {
 export function effectiveGenerationParameters(db, profileId, modelId, characterParameters={}) {
   return {...characterParameters,...generationParameters(db,profileId,modelId)};
 }
+/**
+ * Wire format for a concrete model call: a per-model generation setting wins
+ * over the profile default, so one profile can mix OpenAI-compatible and
+ * native Gemini models.
+ */
+export function resolveDialect(db, profileId, modelId, profileDialect='openai-compatible') {
+  const row = db.prepare('SELECT dialect FROM llm_model_generation WHERE profile_id=? AND model_id=?').get(profileId, modelId);
+  return row?.dialect ?? profileDialect ?? 'openai-compatible';
+}
 export function registerModelPrompts(app, db, findProfile) {
   db.exec(`CREATE TABLE IF NOT EXISTS llm_model_generation (
     profile_id TEXT NOT NULL REFERENCES llm_api_profiles(id) ON DELETE CASCADE,
@@ -129,12 +138,13 @@ export function registerModelPrompts(app, db, findProfile) {
   app.put('/api/v1/llm-api-profiles/:id/model-generation', async (request, reply) => {
     if (!findProfile(request.params.id)) return reply.code(404).send({error:'not_found'});
     const {modelId,dialect,parameters}=request.body??{};
-    if (typeof modelId!=='string'||!modelId.trim()||modelId!==modelId.trim()||modelId.length>512||!['openai-compatible','deepseek'].includes(dialect)||!parameters||typeof parameters!=='object'||Array.isArray(parameters)) return reply.code(400).send({error:'invalid_model_generation'});
+    if (typeof modelId!=='string'||!modelId.trim()||modelId!==modelId.trim()||modelId.length>512||!['openai-compatible','deepseek','gemini'].includes(dialect)||!parameters||typeof parameters!=='object'||Array.isArray(parameters)) return reply.code(400).send({error:'invalid_model_generation'});
     for (const [key,value] of Object.entries(parameters)) {
       if (key==='reasoning_effort') {
-        const allowed=dialect==='deepseek'?['providerDefault','off','minimal','low','medium','high']:efforts;
+        const allowed=dialect==='deepseek'||dialect==='gemini'?['providerDefault','off','minimal','low','medium','high']:efforts;
         if (!allowed.includes(value)) return reply.code(400).send({error:'invalid_model_generation',message:'Invalid reasoning_effort for dialect.'});
       } else {
+        if (dialect==='gemini'&&(key==='frequency_penalty'||key==='presence_penalty')) return reply.code(400).send({error:'invalid_model_generation',message:`Gemini dialect does not support ${key}.`});
         const range=ranges[key];
         if (!range||typeof value!=='number'||!Number.isFinite(value)||value<range[0]||value>range[1]||(key==='max_tokens'&&!Number.isInteger(value))) return reply.code(400).send({error:'invalid_model_generation',message:`Invalid generation parameter: ${key}.`});
       }

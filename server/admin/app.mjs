@@ -637,22 +637,26 @@ async function modelGeneration(base, modelId) {
     const dialect = el('select', {name:'dialect', 'aria-label':'请求格式'},
       el('option', {value:''}, '先选择请求格式…'),
       el('option', {value:'openai-compatible'}, 'OpenAI 兼容格式'),
-      el('option', {value:'deepseek'}, 'DeepSeek 格式'));
+      el('option', {value:'deepseek'}, 'DeepSeek 格式'),
+      el('option', {value:'gemini'}, 'Gemini 原生格式'));
     dialect.value = initial.dialect || '';
     const fields = el('div', {class:'fields'});
     const specs = [
       ['temperature','Temperature',0,2,'0–2；留空使用服务商默认'],
       ['top_p','Top P',0,1,'0–1；留空使用服务商默认'],
       ['max_tokens','最大输出 Token',1,128000,'1–128000 整数；留空使用服务商默认'],
-      ['frequency_penalty','Frequency penalty',-2,2,'-2–2；留空使用服务商默认'],
-      ['presence_penalty','Presence penalty',-2,2,'-2–2；留空使用服务商默认'],
+      ['frequency_penalty','Frequency penalty',-2,2,'-2–2；留空使用服务商默认（Gemini 不支持）'],
+      ['presence_penalty','Presence penalty',-2,2,'-2–2；留空使用服务商默认（Gemini 不支持）'],
     ];
     const inputs = new Map();
+    const penaltyFields = [];
     for (const [name, label, min, max, hint] of specs) {
       const id = `generation-${name}-${++state.fieldId}`;
       const input = el('input', {id, name, type:'number', min, max, step:name === 'max_tokens' ? 1 : 'any', value:initial.parameters?.[name] ?? ''});
       inputs.set(name, input);
-      fields.append(el('div', {class:'field'}, el('label', {for:id}, label), input, el('small', {}, hint)));
+      const wrap = el('div', {class:'field'}, el('label', {for:id}, label), input, el('small', {}, hint));
+      if (name === 'frequency_penalty' || name === 'presence_penalty') penaltyFields.push(wrap);
+      fields.append(wrap);
     }
     const effortId = 'generation-reasoning-' + (++state.fieldId);
     const effort = el('select', {id:effortId, name:'reasoning_effort', 'aria-label':'推理强度'},
@@ -663,10 +667,16 @@ async function modelGeneration(base, modelId) {
       el('option', {value:'low'}, 'Low'), el('option', {value:'medium'}, 'Medium'), el('option', {value:'high'}, 'High'));
     effort.value = initial.parameters?.reasoning_effort ?? '';
     fields.append(el('div', {class:'field wide'}, el('label', {for:effortId}, '推理强度'), effort,
-      el('small', {}, 'DeepSeek 格式只接受 Off、Low、Medium、High；OpenAI 兼容格式的推理扩展取决于上游。Provider default 会省略推理字段。')));
+      el('small', {}, 'DeepSeek 按契约映射推理字段；Gemini 原生格式映射为 thinkingBudget（Off = 0）。Off 是否可用取决于上游模型。Provider default 会省略推理字段。')));
     const dialectWrap = el('div', {class:'field wide'}, el('label', {}, '请求格式'), dialect,
-      el('small', {}, '保存时必须明确选择。DeepSeek 格式会按 API 契约映射推理字段。'));
+      el('small', {}, '保存时必须明确选择。Gemini 原生格式会改写为 v1beta generateContent，且不支持 Frequency/Presence penalty。'));
     fields.prepend(dialectWrap);
+    const syncPenalties = () => {
+      const gemini = dialect.value === 'gemini';
+      for (const wrap of penaltyFields) { wrap.hidden = gemini; if (gemini) { const input = wrap.querySelector('input'); if (input) input.value = ''; } }
+    };
+    dialect.addEventListener('change', syncPenalties);
+    syncPenalties();
     const error = el('p', {class:'error', role:'alert'});
     const draftStatus = el('span', {class:'draft'}, state.drafts.has(key) ? '未保存 · 草稿仅保留在此标签页' : '更改后请保存');
     const save = el('button', {type:'submit', class:'primary'}, '保存生成参数');

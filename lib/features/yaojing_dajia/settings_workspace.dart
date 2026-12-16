@@ -280,6 +280,10 @@ class _ProfilePaneState extends State<_ProfilePane> {
   );
   final _key = TextEditingController();
   final _manual = TextEditingController();
+  late String _dialect =
+      (_saved?['dialect']?.toString().isNotEmpty ?? false)
+      ? _saved!['dialect'].toString()
+      : 'openai-compatible';
   final Map<String, TextEditingController> _parameterFields = {};
   final Map<String, _PromptDraft> _drafts = {};
   final Map<String, List<Map<String, dynamic>>> _templatesByModel = {};
@@ -337,6 +341,7 @@ class _ProfilePaneState extends State<_ProfilePane> {
         'name': _name.text.trim(),
         'baseUrl': _url.text.trim(),
         'defaultModel': _model.text.trim(),
+        'dialect': _dialect,
         if (_headers.text.trim().isNotEmpty)
           'customHeaders': jsonDecode(_headers.text),
         if (_key.text.trim().isNotEmpty) 'apiKey': _key.text.trim(),
@@ -360,6 +365,10 @@ class _ProfilePaneState extends State<_ProfilePane> {
       _name.text = _saved?['name']?.toString() ?? '';
       _url.text = _saved?['baseUrl']?.toString() ?? 'https://';
       _model.text = _saved?['defaultModel']?.toString() ?? '';
+      _dialect =
+          (_saved?['dialect']?.toString().isNotEmpty ?? false)
+          ? _saved!['dialect'].toString()
+          : 'openai-compatible';
       _headers.text = _saved?['customHeaders'] == null
           ? ''
           : jsonEncode(_saved!['customHeaders']);
@@ -506,7 +515,7 @@ class _ProfilePaneState extends State<_ProfilePane> {
     }
 
     final dialect =
-        const {'openai-compatible', 'deepseek'}.contains(draft.dialect)
+        const {'openai-compatible', 'deepseek', 'gemini'}.contains(draft.dialect)
         ? draft.dialect
         : null;
     final availableEfforts = draft.supportedReasoningEfforts
@@ -537,12 +546,22 @@ class _ProfilePaneState extends State<_ProfilePane> {
               child: Text('OpenAI 兼容'),
             ),
             DropdownMenuItem(value: 'deepseek', child: Text('DeepSeek')),
+            DropdownMenuItem(value: 'gemini', child: Text('Gemini 原生')),
           ],
           onChanged: _saving
               ? null
-              : (value) => setState(() => draft.dialect = value),
+              : (value) => setState(() {
+                  draft.dialect = value;
+                  if (value == 'gemini') {
+                    draft.parameters.remove('frequency_penalty');
+                    draft.parameters.remove('presence_penalty');
+                  }
+                }),
         ),
         for (final entry in numeric.entries)
+          if (!(draft.dialect == 'gemini' &&
+              (entry.key == 'frequency_penalty' ||
+                  entry.key == 'presence_penalty')))
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Column(
@@ -613,6 +632,11 @@ class _ProfilePaneState extends State<_ProfilePane> {
                 }),
         ),
         if (availableEfforts.isEmpty) const Text('服务端未声明推理能力；强度选项不可用。'),
+        if (draft.dialect == 'gemini')
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Gemini 原生格式会把推理强度映射为 thinkingBudget（Off = 0），并忽略 Frequency/Presence penalty。'),
+          ),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton(
@@ -820,6 +844,58 @@ class _ProfilePaneState extends State<_ProfilePane> {
                       },
                     ),
                     _field('默认模型 ID', _model),
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('profile-dialect'),
+                      isExpanded: true,
+                      initialValue: const {
+                        'openai-compatible',
+                        'deepseek',
+                        'gemini',
+                      }.contains(_dialect)
+                          ? _dialect
+                          : 'openai-compatible',
+                      decoration: const InputDecoration(
+                        labelText: '接口协议',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'openai-compatible',
+                          child: Text(
+                            'OpenAI 兼容',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: 'deepseek',
+                          child: Text(
+                            'DeepSeek',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: 'gemini',
+                          child: Text(
+                            'Gemini 原生',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(
+                              () => _dialect = value ?? 'openai-compatible',
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 12),
+                      child: Text(
+                        'Gemini 原生走 v1beta 接口；Base URL 填站点根址或带 /v1 均可。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                     Wrap(
                       spacing: 12,
                       runSpacing: 8,
